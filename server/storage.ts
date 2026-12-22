@@ -22,6 +22,15 @@ import {
   type InsertUserInput,
 } from "@shared/schema";
 
+/** The part of an account that other people can see. */
+export type PublicUser = Pick<User, "id" | "username" | "firstName" | "lastName" | "profileImageUrl">;
+
+export interface DashboardData {
+  recentQuestions: Question[];
+  recentActivities: Activity[];
+  onlineUsers: PublicUser[];
+}
+
 // Interface for storage operations
 export interface IStorage {
   // User operations (for local authentication)
@@ -61,8 +70,8 @@ export interface IStorage {
   createActivity(activity: InsertActivity): Promise<Activity>;
   
   // Dashboard operations
-  getOnlineUsers(limit?: number): Promise<User[]>;
-  getDashboardStats(userId: string): Promise<any>;
+  getOnlineUsers(limit?: number): Promise<PublicUser[]>;
+  getDashboardStats(userId: string): Promise<DashboardData>;
 }
 
 export class MemStorage implements IStorage {
@@ -317,20 +326,21 @@ export class MemStorage implements IStorage {
   }
 
   // Dashboard operations
-  async getOnlineUsers(limit = 10): Promise<User[]> {
+  async getOnlineUsers(limit = 10): Promise<PublicUser[]> {
     return Array.from(this.users.values())
       .filter(u => u.isOnline)
       .sort((a, b) => b.lastSeen!.getTime() - a.lastSeen!.getTime())
-      .slice(0, limit);
+      .slice(0, limit)
+      .map(({ id, username, firstName, lastName, profileImageUrl }) => ({
+        id, username, firstName, lastName, profileImageUrl,
+      }));
   }
 
-  async getDashboardStats(userId: string): Promise<any> {
-    const user = await this.getUser(userId);
+  async getDashboardStats(userId: string): Promise<DashboardData> {
     const recentQuestions = await this.getQuestionsByUser(userId);
     const recentActivities = await this.getRecentActivities(5);
     
     return {
-      user,
       recentQuestions: recentQuestions.slice(0, 3),
       recentActivities,
       onlineUsers: await this.getOnlineUsers(6),

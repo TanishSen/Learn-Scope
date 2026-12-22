@@ -5,7 +5,7 @@ import session from "express-session";
 import { scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { storage } from "./storage";
-import { User as UserType } from "@shared/schema";
+import { registerSchema, type User as UserType } from "@shared/schema";
 
 declare global {
   namespace Express {
@@ -34,12 +34,29 @@ async function comparePasswords(supplied: string, stored: string): Promise<boole
   return timingSafeEqual(hashedBuf, suppliedBuf);
 }
 
+/** What people may see of their own account. The password hash never leaves the server. */
+function toProfile(user: Express.User) {
+  const { id, username, email, firstName, lastName, college, profileImageUrl, createdAt } = user;
+  const { rewardPoints, totalAnswers, totalQuestions, following, followers } = user;
+  return {
+    id, username, email, firstName, lastName, college, profileImageUrl, createdAt,
+    rewardPoints, totalAnswers, totalQuestions, following, followers,
+  };
+}
+
+/** Without a secret of its own the server makes one up, which logs everyone out when it restarts. */
+function sessionSecret(): string {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  console.warn("SESSION_SECRET is not set, so logins will not survive a restart.");
+  return randomBytes(32).toString("hex");
+}
+
 /**
  * Setup authentication middleware and routes
  */
 export function setupAuth(app: Express) {
   const sessionSettings: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET || "your-secret-key-change-in-production",
+    secret: sessionSecret(),
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -85,7 +102,11 @@ export function setupAuth(app: Express) {
   // Registration route
   app.post("/api/register", async (req, res, next) => {
     try {
-      const { username, email, password, firstName, lastName, college } = req.body;
+      const details = registerSchema.safeParse(req.body);
+      if (!details.success) {
+        return res.status(400).json({ message: details.error.issues[0].message });
+      }
+      const { username, email, password, firstName, lastName, college } = details.data;
 
       // Check if user already exists
       const existingUser = await storage.getUserByUsername(username);
@@ -112,21 +133,7 @@ export function setupAuth(app: Express) {
       // Log user in
       req.login(user, (err) => {
         if (err) return next(err);
-        res.status(201).json({
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          firstName: user.firstName,
-          lastName: user.lastName,
-          college: user.college,
-          rewardPoints: user.rewardPoints,
-          totalAnswers: user.totalAnswers,
-          totalQuestions: user.totalQuestions,
-          following: user.following,
-          followers: user.followers,
-          profileImageUrl: user.profileImageUrl,
-          createdAt: user.createdAt,
-        });
+        res.status(201).json(toProfile(user));
       });
     } catch (error) {
       console.error("Registration error:", error);
@@ -143,21 +150,7 @@ export function setupAuth(app: Express) {
       }
       req.login(user, (err) => {
         if (err) return next(err);
-        res.json({
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          firstName: user.firstName,
-          lastName: user.lastName,
-          college: user.college,
-          rewardPoints: user.rewardPoints,
-          totalAnswers: user.totalAnswers,
-          totalQuestions: user.totalQuestions,
-          following: user.following,
-          followers: user.followers,
-          profileImageUrl: user.profileImageUrl,
-          createdAt: user.createdAt,
-        });
+        res.json(toProfile(user));
       });
     })(req, res, next);
   });
@@ -176,22 +169,7 @@ export function setupAuth(app: Express) {
       return res.status(401).json({ message: "Unauthorized" });
     }
     
-    const user = req.user as UserType;
-    res.json({
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      college: user.college,
-      rewardPoints: user.rewardPoints,
-      totalAnswers: user.totalAnswers,
-      totalQuestions: user.totalQuestions,
-      following: user.following,
-      followers: user.followers,
-      profileImageUrl: user.profileImageUrl,
-      createdAt: user.createdAt,
-    });
+    res.json(toProfile(req.user));
   });
 }
 
