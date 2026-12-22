@@ -111,7 +111,9 @@ export class MemStorage implements IStorage {
   }
 
   async createUser(data: NewUser) {
-    if ((await this.getUserByUsername(data.username)) || (await this.getUserByEmail(data.email))) {
+    // No await between looking and adding, or two people could get the same name.
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    if (this.users.some((u) => same(u.username, data.username) || same(u.email, data.email))) {
       throw Object.assign(new Error("Username or email is taken"), { code: "23505" }); // as PostgreSQL does
     }
     const user: User = {

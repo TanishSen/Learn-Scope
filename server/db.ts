@@ -58,6 +58,7 @@ export class DbStorage implements IStorage {
   }
 
   async updateUser(id: number, updates: Partial<NewUser>) {
+    if (Object.keys(updates).length === 0) return this.getUser(id); // SQL has no empty update
     return (await this.db.update(users).set(updates).where(eq(users.id, id)).returning())[0];
   }
 

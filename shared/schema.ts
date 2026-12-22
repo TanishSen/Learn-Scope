@@ -176,7 +176,7 @@ export const offerHelpSchema = z.object({
     .refine((url) => url.startsWith("https://"), "The link must start with https://"),
 });
 
-const optionalText = z.string().trim().max(100, "That is too long").default("");
+const optionalText = z.string().trim().max(100, "That is too long").optional();
 
 export const profileSchema = z.object({
   firstName: optionalText,

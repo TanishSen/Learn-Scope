@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { MemoryStore } from "express-session";
 import pg from "pg";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp, handleErrors } from "../server/app";
 import { DbStorage } from "../server/db";
 import { MemStorage, type IStorage } from "../server/storage";
@@ -11,17 +11,21 @@ import { MemStorage, type IStorage } from "../server/storage";
 // PostgreSQL is included when TEST_DATABASE_URL points at a database that may be wiped.
 const databaseUrl = process.env.TEST_DATABASE_URL;
 let pool: pg.Pool | undefined;
+const wipe = "drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public";
 
 async function emptyDatabase(): Promise<IStorage> {
   pool ??= new pg.Pool({ connectionString: databaseUrl });
-  await pool.query("drop schema if exists public cascade; drop schema if exists drizzle cascade; create schema public");
+  await pool.query(wipe);
   return DbStorage.connect(pool);
 }
 
 const storages: [string, () => Promise<IStorage>][] = [["memory", async () => new MemStorage()]];
 if (databaseUrl) storages.push(["PostgreSQL", emptyDatabase]);
 
-afterAll(() => pool?.end());
+afterAll(async () => {
+  await pool?.query(wipe); // the browser tests may use this database next
+  await pool?.end();
+});
 
 function start(storage: IStorage, authAttempts = 1000): Express {
   const app = createApp({ storage, sessionStore: new MemoryStore(), sessionSecret: "test", authAttempts });
@@ -46,11 +50,13 @@ const question = {
 
 describe.each(storages)("API with %s storage", (_name, open) => {
   let app: Express;
+  let storage: IStorage;
   const people: Record<string, ReturnType<typeof request.agent>> = {};
   const points = async (name: string) => (await people[name].get("/api/user")).body.rewardPoints;
 
   beforeAll(async () => {
-    app = start(await open());
+    storage = await open();
+    app = start(storage);
     for (const name of ["asha", "ben", "chen"]) {
       people[name] = request.agent(app);
       await people[name].post("/api/register").send(signUp(name)).expect(201);
@@ -100,9 +106,25 @@ describe.each(storages)("API with %s storage", (_name, open) => {
       expect(response.body).toMatchObject({ firstName: "Asha", college: "TIU", rewardPoints: 0 });
     });
 
+    it("leaves the parts of a profile it isn't sent alone", async () => {
+      await people.ben.patch("/api/user").send({ firstName: "Ben", lastName: "Roy" }).expect(200);
+      await people.ben.patch("/api/user").send({ college: "TIU" }).expect(200);
+      const unchanged = await people.ben.patch("/api/user").send({}).expect(200);
+      expect(unchanged.body).toMatchObject({ firstName: "Ben", lastName: "Roy", college: "TIU" });
+      const cleared = await people.ben.patch("/api/user").send({ lastName: "" }).expect(200);
+      expect(cleared.body).toMatchObject({ firstName: "Ben", lastName: "", college: "TIU" });
+    });
+
     it("creates one account when a name is sent twice at once", async () => {
       const answers = await Promise.all([1, 2].map(() => request(app).post("/api/register").send(signUp("fay"))));
       expect(answers.map((response) => response.status).sort()).toEqual([201, 409]);
+    });
+
+    it("saves one account when a name is saved twice at once", async () => {
+      const saves = await Promise.allSettled(
+        ["gus", "GUS"].map((username, i) => storage.createUser({ username, email: `gus${i}@example.com`, password: "x" })),
+      );
+      expect(saves.map((save) => save.status).sort()).toEqual(["fulfilled", "rejected"]);
     });
 
     it("keeps people signed in while they use the site", async () => {
@@ -278,10 +300,10 @@ describe.each(storages)("API with %s storage", (_name, open) => {
 
   it("sums up the community", async () => {
     const stats = (await request(app).get("/api/stats")).body;
-    expect(stats).toMatchObject({ questions: 2, resolved: 1, members: 5 });
+    expect(stats).toMatchObject({ questions: 2, resolved: 1, members: 6 });
     expect(stats.topHelpers).toMatchObject([{ username: "ben", rewardPoints: 45 }]);
     const { onlineUsers, recentQuestions } = (await people.asha.get("/api/dashboard")).body;
-    expect(onlineUsers).toHaveLength(5);
+    expect(onlineUsers).toHaveLength(6);
     expect(onlineUsers[0]).not.toHaveProperty("email");
     expect(recentQuestions).toHaveLength(2);
     const [latest] = (await request(app).get("/api/activities")).body;
@@ -295,6 +317,28 @@ describe("the server", () => {
     const guess = () => request(app).post("/api/login").send({ username: "asha", password: "guess" });
     for (let i = 0; i < 3; i++) expect((await guess()).status).toBe(401);
     expect((await guess()).status).toBe(429);
+  });
+
+  it("limits how many accounts one address can create", async () => {
+    const app = start(new MemStorage(), 3);
+    const register = (name: string) => request(app).post("/api/register").send(signUp(name));
+    for (const name of ["asha", "ben", "chen"]) expect((await register(name)).status).toBe(201);
+    expect((await register("dora")).status).toBe(429);
+    const login = () => request(app).post("/api/login").send({ username: "asha", password: "correct horse" });
+    for (let i = 0; i < 4; i++) expect((await login()).status).toBe(200); // signing in correctly is not limited
+  });
+
+  it("looks up who is signed in for the API, but not for pages and their files", async () => {
+    const sessionStore = new MemoryStore();
+    const app = createApp({ storage: new MemStorage(), sessionStore, sessionSecret: "test" });
+    app.get("/page", (_req, res) => res.send("page"));
+    const visitor = request.agent(app);
+    await visitor.post("/api/register").send(signUp("asha")).expect(201);
+    const lookUps = vi.spyOn(sessionStore, "get");
+    await visitor.get("/page").expect(200);
+    expect(lookUps).not.toHaveBeenCalled();
+    expect((await visitor.get("/api/user")).body.username).toBe("asha");
+    expect(lookUps).toHaveBeenCalledOnce();
   });
 
   it("answers unknown API paths and broken JSON as an API", async () => {

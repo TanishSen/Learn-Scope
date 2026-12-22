@@ -42,7 +42,9 @@ interface AuthOptions {
 }
 
 export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, authAttempts }: AuthOptions) {
+  // Only the API needs to know who is asking. Pages and their files are the same for everyone.
   app.use(
+    "/api",
     session({
       store: sessionStore,
       secret: sessionSecret,
@@ -54,8 +56,7 @@ export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, 
   );
 
   const auth = new passport.Passport();
-  app.use(auth.initialize());
-  app.use(auth.session());
+  app.use("/api", auth.initialize(), auth.session());
 
   auth.use(
     new LocalStrategy(async (username, password, done) => {
@@ -87,18 +88,18 @@ export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, 
   // Anywhere else that header could be made up.
   const address = (req: Request) => (process.env.RENDER && req.get("cf-connecting-ip")) || req.ip!;
 
-  const limitAttempts = () =>
+  const limitAttempts = (skipSuccessfulRequests: boolean) =>
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: authAttempts,
       keyGenerator: (req) => ipKeyGenerator(address(req)),
-      skipSuccessfulRequests: true,
+      skipSuccessfulRequests,
       standardHeaders: "draft-7",
       legacyHeaders: false,
       message: { message: "Too many attempts. Please try again in 15 minutes." },
     });
 
-  app.post("/api/register", limitAttempts(), async (req, res, next) => {
+  app.post("/api/register", limitAttempts(false), async (req, res, next) => {
     try {
       const { password, confirmPassword, ...details } = registerSchema.parse(req.body);
       if (await storage.getUserByUsername(details.username)) {
@@ -118,7 +119,7 @@ export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, 
     }
   });
 
-  app.post("/api/login", limitAttempts(), (req, res, next) => {
+  app.post("/api/login", limitAttempts(true), (req, res, next) => {
     const details = loginSchema.safeParse(req.body);
     if (!details.success) return next(details.error);
     req.body = details.data;
