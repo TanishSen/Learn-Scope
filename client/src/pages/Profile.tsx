@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { Link } from "wouter";
 import LoadError from "@/components/LoadError";
 import Loading from "@/components/Loading";
+import PagedList from "@/components/PagedList";
 import QuestionCard from "@/components/QuestionCard";
 import UserAvatar from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
@@ -86,15 +87,14 @@ function EditForm({ user, onDone }: { user: ProfileType; onDone: () => void }) {
 function List<T>({ query, empty, children }: { query: UseQueryResult<T[]>; empty: string; children: (item: T) => ReactNode }) {
   const { data, error, refetch } = query;
   if (!data) return error ? <LoadError message={error.message} onRetry={refetch} /> : <Loading />;
-  if (data.length === 0) return <p className="py-8 text-center text-gray-600">{empty}</p>;
+  if (data.length === 0) return <p className="rounded-lg border bg-white py-12 text-center text-gray-600">{empty}</p>;
   return data.map(children);
 }
 
 export default function Profile() {
   const user = useUser();
   const [editing, setEditing] = useState(false);
-  const questions = useQuery<QuestionWithDetails[]>({ queryKey: ["/api/me/questions"] });
-  const answers = useQuery<AnswerWithQuestion[]>({ queryKey: ["/api/me/answers"] });
+  const answers = useQuery<AnswerWithQuestion[]>({ queryKey: ["/api/me/answers", user.id] });
 
   const stats = [
     ["Points", user.rewardPoints],
@@ -149,10 +149,10 @@ export default function Profile() {
           <TabsTrigger value="achievements">Achievements</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="questions" className="mt-4 space-y-4">
-          <List query={questions} empty="You haven't asked anything yet.">
-            {(question) => <QuestionCard key={question.id} question={question} />}
-          </List>
+        <TabsContent value="questions" className="mt-4">
+          <PagedList<QuestionWithDetails> url="/api/me/questions" empty="You haven't asked anything yet.">
+            {(question) => <QuestionCard question={question} />}
+          </PagedList>
         </TabsContent>
 
         <TabsContent value="answers" className="mt-4 space-y-4">

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { GraduationCap, LogOut, Search } from "lucide-react";
 import { Link, useLocation, useSearch } from "wouter";
 import MobileNavigation from "@/components/MobileNavigation";
-import { isActive, navigation } from "@/components/navigation";
+import { communityPath, isActive, navigation } from "@/components/navigation";
 import UserAvatar from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,8 @@ import { cn } from "@/lib/utils";
 
 function SearchBox() {
   const [location, setLocation] = useLocation();
-  const current = new URLSearchParams(useSearch()).get("search") ?? "";
+  const params = new URLSearchParams(useSearch());
+  const current = params.get("search") ?? "";
   const [text, setText] = useState(current);
   useEffect(() => {
     setText(location === "/community" ? current : "");
@@ -21,8 +22,8 @@ function SearchBox() {
 
   const search = (event: FormEvent) => {
     event.preventDefault();
-    const words = text.trim();
-    setLocation(words ? `/community?${new URLSearchParams({ search: words })}` : "/community");
+    const subject = location === "/community" ? (params.get("subject") ?? "") : "";
+    setLocation(communityPath({ search: text.trim(), subject }));
   };
 
   return (

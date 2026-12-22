@@ -229,6 +229,7 @@ describe.each(storages)("API with %s storage", (_name, open) => {
 
     it("lists your own questions and answers", async () => {
       expect((await people.asha.get("/api/me/questions")).body).toHaveLength(1);
+      expect((await people.asha.get("/api/me/questions").query({ offset: 1 })).body).toEqual([]);
       const answers = await people.ben.get("/api/me/answers");
       expect(answers.body).toMatchObject([{ question: { id, title: question.title } }]);
     });
@@ -295,6 +296,23 @@ describe.each(storages)("API with %s storage", (_name, open) => {
         (await people[name].get("/api/live-help")).body.slice(0, 3).map((session: { id: number }) => session.id);
       expect(await order("asha")).toEqual([ashas, bens, closed]);
       expect(await order("chen")).toEqual([bens, ashas, closed]);
+    });
+
+    it("keeps an open session in its two people's lists however many newer requests there are", async () => {
+      const userId = async (name: string) => (await people[name].get("/api/user")).body.id;
+      const details = { title: "Older session", subjectId: 1 };
+      const session = await storage.createHelpSession({ ...details, requesterId: await userId("asha") });
+      await storage.offerHelp(session.id, await userId("ben"), meetingUrl);
+      const requesterId = await userId("chen");
+      for (let i = 0; i < 60; i++) await storage.createHelpSession({ ...details, title: "Newer", requesterId });
+      for (const name of ["asha", "ben"]) {
+        const { body } = await people[name].get("/api/live-help");
+        expect(body[0]).toMatchObject({ id: session.id, status: "active", meetingUrl });
+      }
+      const titles = async (offset: number) =>
+        (await people.chen.get("/api/live-help").query({ limit: 50, offset })).body.map((s: { title: string }) => s.title);
+      expect(await titles(0)).not.toContain("Older open request");
+      expect(await titles(50)).toContain("Older open request"); // the others are on the next page
     });
   });
 

@@ -28,14 +28,17 @@ const route = (handler: (req: Request, res: Response) => Promise<unknown>) =>
 
 const idSchema = z.coerce.number().int().positive().max(MAX_ID);
 
-const questionFilter = z.object({
+const page = z.object({
+  limit: z.coerce.number().int().min(1).max(50).catch(20),
+  offset: z.coerce.number().int().min(0).catch(0),
+});
+
+const questionFilter = page.extend({
   search: z
     .string()
     .transform((text) => text.replaceAll("\0", "").trim().slice(0, 200))
     .optional(),
   subject: idSchema.optional().catch(undefined),
-  limit: z.coerce.number().int().min(1).max(50).catch(20),
-  offset: z.coerce.number().int().min(0).catch(0),
 });
 
 export function registerRoutes(app: Express, storage: IStorage) {
@@ -138,7 +141,10 @@ export function registerRoutes(app: Express, storage: IStorage) {
   app.get(
     "/api/me/questions",
     requireAuth,
-    route(async (req, res) => res.json(await storage.getQuestions({ userId: req.user!.id, limit: 50 }))),
+    route(async (req, res) => {
+      const { limit, offset } = page.parse(req.query);
+      res.json(await storage.getQuestions({ userId: req.user!.id, limit, offset }));
+    }),
   );
 
   app.get(
@@ -155,7 +161,8 @@ export function registerRoutes(app: Express, storage: IStorage) {
     "/api/live-help",
     requireAuth,
     route(async (req, res) => {
-      const sessions = await storage.getHelpSessions(req.user!.id, 50);
+      const { limit, offset } = page.parse(req.query);
+      const sessions = await storage.getHelpSessions(req.user!.id, limit, offset);
       res.json(sessions.map((session) => hideLink(session, req.user!.id)));
     }),
   );

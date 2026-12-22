@@ -1,8 +1,8 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import ActivityList from "@/components/ActivityList";
-import LoadError from "@/components/LoadError";
-import Loading from "@/components/Loading";
+import { communityPath } from "@/components/navigation";
+import PagedList from "@/components/PagedList";
 import QuestionCard from "@/components/QuestionCard";
 import UserAvatar from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { displayName } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CommunityStats, QuestionWithDetails, Subject } from "@shared/schema";
-
-const PAGE_SIZE = 20;
 
 export default function Community() {
   const [, setLocation] = useLocation();
@@ -21,27 +19,6 @@ export default function Community() {
 
   const { data: subjects = [] } = useQuery<Subject[]>({ queryKey: ["/api/subjects"], staleTime: Infinity });
   const { data: stats } = useQuery<CommunityStats>({ queryKey: ["/api/stats"] });
-  const questions = useInfiniteQuery({
-    queryKey: ["/api/questions", { search, subject }],
-    queryFn: async ({ pageParam, signal }): Promise<QuestionWithDetails[]> => {
-      const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(pageParam) });
-      if (search) query.set("search", search);
-      if (subject) query.set("subject", subject);
-      const response = await fetch(`/api/questions?${query}`, { signal });
-      if (!response.ok) throw new Error("Could not load the questions");
-      return response.json();
-    },
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => (last.length === PAGE_SIZE ? pages.length * PAGE_SIZE : undefined),
-  });
-  const found = questions.data?.pages.flat() ?? [];
-
-  const showSubject = (id: string) => {
-    const query = new URLSearchParams(params);
-    if (id) query.set("subject", id);
-    else query.delete("subject");
-    setLocation(query.size ? `/community?${query}` : "/community");
-  };
 
   return (
     <>
@@ -63,7 +40,7 @@ export default function Community() {
                 key={id}
                 type="button"
                 aria-pressed={subject === String(id)}
-                onClick={() => showSubject(String(id))}
+                onClick={() => setLocation(communityPath({ search, subject: String(id) }))}
                 className={cn(
                   "rounded-full border px-4 py-1.5 text-sm transition-colors",
                   subject === String(id)
@@ -79,33 +56,22 @@ export default function Community() {
           {search && (
             <p className="mt-4 text-sm text-gray-600">
               Results for “{search}”.{" "}
-              <Link href="/community" className="font-medium text-green-700 underline">
+              <Link href={communityPath({ subject })} className="font-medium text-green-700 underline">
                 Clear search
               </Link>
             </p>
           )}
 
-          <div className="mt-4 space-y-4">
-            {questions.isPending && <Loading />}
-            {questions.error && <LoadError message={questions.error.message} onRetry={questions.refetch} />}
-            {found.map((question) => (
-              <QuestionCard key={question.id} question={question} />
-            ))}
-            {questions.isSuccess && found.length === 0 && (
-              <p className="rounded-lg border bg-white py-12 text-center text-gray-600">
-                {search || subject ? "No questions match. Try other words or another subject." : "No questions yet."}
-              </p>
-            )}
-            {questions.hasNextPage && (
-              <Button
-                variant="outline"
-                className="w-full"
-                disabled={questions.isFetchingNextPage}
-                onClick={() => questions.fetchNextPage()}
-              >
-                {questions.isFetchingNextPage ? "Loading…" : "Show more"}
-              </Button>
-            )}
+          <div className="mt-4">
+            <PagedList<QuestionWithDetails>
+              url="/api/questions"
+              filter={{ search, subject }}
+              empty={
+                search || subject ? "No questions match. Try other words or another subject." : "No questions yet."
+              }
+            >
+              {(question) => <QuestionCard question={question} />}
+            </PagedList>
           </div>
         </section>
 

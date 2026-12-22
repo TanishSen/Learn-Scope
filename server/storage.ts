@@ -50,7 +50,7 @@ export interface IStorage {
   acceptAnswer(questionId: number, answerId: number): Promise<boolean>;
 
   /** Open requests come first, starting with the ones this person is part of. Then the newest closed ones. */
-  getHelpSessions(userId: number, limit?: number): Promise<HelpSessionWithDetails[]>;
+  getHelpSessions(userId: number, limit?: number, offset?: number): Promise<HelpSessionWithDetails[]>;
   getHelpSession(id: number): Promise<HelpSession | undefined>;
   createHelpSession(session: NewHelpSession): Promise<HelpSession>;
   /** Returns undefined if someone else got there first. */
@@ -230,14 +230,14 @@ export class MemStorage implements IStorage {
     return true;
   }
 
-  async getHelpSessions(userId: number, limit = 20) {
+  async getHelpSessions(userId: number, limit = 20, offset = 0) {
     const rank = ({ status, requesterId, helperId }: HelpSession) => {
       if (status !== "pending" && status !== "active") return 2;
       return requesterId === userId || helperId === userId ? 0 : 1;
     };
     return [...this.sessions]
       .sort((a, b) => rank(a) - rank(b) || newestFirst(a, b))
-      .slice(0, limit)
+      .slice(offset, offset + limit)
       .map((session) => ({
         ...session,
         requester: this.publicUser(session.requesterId),
