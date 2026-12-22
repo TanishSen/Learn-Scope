@@ -1,364 +1,255 @@
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import LoadError from "@/components/LoadError";
+import Loading from "@/components/Loading";
+import SubjectSelect from "@/components/SubjectSelect";
+import UrgentSwitch from "@/components/UrgentSwitch";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { useLocation } from "wouter";
-import { apiRequest } from "@/lib/queryClient";
-import { ArrowLeft, Video, Clock, Users, AlertCircle } from "lucide-react";
+import { useUser } from "@/hooks/useAuth";
+import { displayName, timeAgo } from "@/lib/format";
+import { apiRequest, refreshAll } from "@/lib/queryClient";
+import {
+  helpRequestSchema,
+  offerHelpSchema,
+  POINTS,
+  type HelpRequestInput,
+  type HelpSessionWithDetails,
+  type OfferHelpInput,
+} from "@shared/schema";
 
-const liveHelpSchema = z.object({
-  title: z.string().min(5, "Title must be at least 5 characters"),
-  description: z.string().min(10, "Description must be at least 10 characters"),
-  subjectId: z.string().min(1, "Please select a subject"),
-  isUrgent: z.boolean().default(false),
-});
+const statuses = {
+  pending: { label: "Waiting for a helper", style: "bg-yellow-100 text-yellow-800" },
+  active: { label: "In progress", style: "bg-green-100 text-green-800" },
+  completed: { label: "Done", style: "bg-blue-100 text-blue-800" },
+  cancelled: { label: "Cancelled", style: "bg-gray-100 text-gray-700" },
+};
 
-type LiveHelpFormData = z.infer<typeof liveHelpSchema>;
+const steps = [
+  "Say what you need help with.",
+  "Someone who knows the subject starts a call, on Google Meet for example, and pastes the link.",
+  "You join from here, and close the request when you are done.",
+];
 
-export default function LiveHelp() {
-  const [, setLocation] = useLocation();
+function RequestForm() {
   const { toast } = useToast();
-  const queryClient = useQueryClient();
-
-  const { data: subjects } = useQuery({
-    queryKey: ["/api/subjects"],
+  const form = useForm({
+    resolver: zodResolver(helpRequestSchema),
+    defaultValues: { title: "", description: "", subjectId: 0, isUrgent: false },
   });
-
-  const { data: liveSessions } = useQuery({
-    queryKey: ["/api/live-help"],
-  });
-
-  const form = useForm<LiveHelpFormData>({
-    resolver: zodResolver(liveHelpSchema),
-    defaultValues: {
-      title: "",
-      description: "",
-      subjectId: "",
-      isUrgent: false,
-    },
-  });
-
-  const createSessionMutation = useMutation({
-    mutationFn: async (data: LiveHelpFormData) => {
-      const response = await apiRequest("POST", "/api/live-help", {
-        ...data,
-        subjectId: parseInt(data.subjectId),
-      });
-      return response.json();
-    },
+  const request = useMutation({
+    mutationFn: (input: HelpRequestInput) => apiRequest("POST", "/api/live-help", input),
     onSuccess: () => {
-      toast({
-        title: "Success",
-        description: "Your live help request has been created!",
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/live-help"] });
       form.reset();
+      toast({ title: "Request posted", description: "You will see here when someone offers to help." });
+      return refreshAll();
     },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: "Failed to create live help request. Please try again.",
-        variant: "destructive",
-      });
-    },
+    onError: (error) =>
+      toast({ title: "Could not post your request", description: error.message, variant: "destructive" }),
   });
-
-  const onSubmit = (data: LiveHelpFormData) => {
-    createSessionMutation.mutate(data);
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "pending":
-        return "bg-yellow-100 text-yellow-800";
-      case "active":
-        return "bg-green-100 text-green-800";
-      case "completed":
-        return "bg-blue-100 text-blue-800";
-      case "cancelled":
-        return "bg-red-100 text-red-800";
-      default:
-        return "bg-gray-100 text-gray-800";
-    }
-  };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <Button
-          variant="ghost"
-          onClick={() => setLocation("/")}
-          className="mb-4"
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Dashboard
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit((input) => request.mutate(input))} className="space-y-6">
+        <FormField
+          control={form.control}
+          name="subjectId"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Subject</FormLabel>
+              <SubjectSelect value={field.value} onChange={field.onChange} />
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="title"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>What do you need help with?</FormLabel>
+              <FormControl>
+                <Input placeholder="Setting up a proof by induction" {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="description"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Details (optional)</FormLabel>
+              <FormControl>
+                <Textarea rows={3} {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="isUrgent"
+          render={({ field }) => <UrgentSwitch value={field.value} onChange={field.onChange} />}
+        />
+        <Button type="submit" disabled={request.isPending}>
+          {request.isPending ? "Posting…" : "Request help"}
         </Button>
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Live Help</h1>
-        <p className="text-gray-600">
-          Get instant help through live video sessions with your peers
-        </p>
-      </div>
+      </form>
+    </Form>
+  );
+}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Request Help Form */}
-        <div className="lg:col-span-2">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center">
-                <Video className="w-5 h-5 mr-2" />
-                Request Live Help
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-                  {/* Subject Selection */}
-                  <FormField
-                    control={form.control}
-                    name="subjectId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Subject</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select a subject" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {subjects?.map((subject: any) => (
-                              <SelectItem key={subject.id} value={subject.id.toString()}>
-                                {subject.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+function OfferForm({ sessionId, onCancel }: { sessionId: number; onCancel: () => void }) {
+  const { toast } = useToast();
+  const form = useForm({ resolver: zodResolver(offerHelpSchema), defaultValues: { meetingUrl: "" } });
+  const offer = useMutation({
+    mutationFn: (input: OfferHelpInput) => apiRequest("POST", `/api/live-help/${sessionId}/offer`, input),
+    onSettled: refreshAll,
+    onError: (error) => toast({ title: "Could not offer help", description: error.message, variant: "destructive" }),
+  });
 
-                  {/* Help Title */}
-                  <FormField
-                    control={form.control}
-                    name="title"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>What do you need help with?</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="Brief description of your problem"
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  {/* Help Description */}
-                  <FormField
-                    control={form.control}
-                    name="description"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Details (Optional)</FormLabel>
-                        <FormControl>
-                          <Textarea
-                            placeholder="Provide more context about what you're struggling with..."
-                            rows={4}
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  {/* Urgent Toggle */}
-                  <FormField
-                    control={form.control}
-                    name="isUrgent"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
-                        <div className="space-y-0.5">
-                          <FormLabel className="text-base">
-                            Urgent Help Needed
-                          </FormLabel>
-                          <div className="text-sm text-gray-500">
-                            Mark as urgent if you need immediate assistance
-                          </div>
-                        </div>
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-
-                  {/* Submit Button */}
-                  <Button
-                    type="submit"
-                    disabled={createSessionMutation.isPending}
-                    className="w-full bg-primary hover:bg-green-600"
-                  >
-                    {createSessionMutation.isPending ? "Creating..." : "Request Help"}
-                  </Button>
-                </form>
-              </Form>
-            </CardContent>
-          </Card>
-
-          {/* How It Works */}
-          <Card className="mt-6">
-            <CardHeader>
-              <CardTitle className="text-lg">How Live Help Works</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                <div className="flex items-start space-x-3">
-                  <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                    <span className="text-blue-600 font-bold text-sm">1</span>
-                  </div>
-                  <div>
-                    <h4 className="font-medium">Submit Your Request</h4>
-                    <p className="text-sm text-gray-600">
-                      Fill out the form with your question and subject
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-start space-x-3">
-                  <div className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0">
-                    <span className="text-green-600 font-bold text-sm">2</span>
-                  </div>
-                  <div>
-                    <h4 className="font-medium">Get Matched</h4>
-                    <p className="text-sm text-gray-600">
-                      Available peers will see your request and can offer help
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-start space-x-3">
-                  <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center flex-shrink-0">
-                    <span className="text-purple-600 font-bold text-sm">3</span>
-                  </div>
-                  <div>
-                    <h4 className="font-medium">Start Learning</h4>
-                    <p className="text-sm text-gray-600">
-                      Connect via video call and get the help you need
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit((input) => offer.mutate(input))} className="mt-4 space-y-3">
+        <FormField
+          control={form.control}
+          name="meetingUrl"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Link to your call</FormLabel>
+              <FormControl>
+                <Input type="url" placeholder="https://meet.google.com/…" autoFocus {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <div className="flex gap-2">
+          <Button type="submit" size="sm" disabled={offer.isPending}>
+            Send link
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
         </div>
+      </form>
+    </Form>
+  );
+}
 
-        {/* Sidebar */}
-        <div className="space-y-6">
-          {/* Active Sessions */}
+function SessionCard({ session }: { session: HelpSessionWithDetails }) {
+  const user = useUser();
+  const { toast } = useToast();
+  const [offering, setOffering] = useState(false);
+  const close = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/live-help/${session.id}/close`),
+    onSettled: refreshAll,
+    onError: (error) => toast({ title: "Could not close it", description: error.message, variant: "destructive" }),
+  });
+  const mine = session.requesterId === user.id;
+  const open = session.status === "pending" || session.status === "active";
+  const { label, style } = statuses[session.status];
+
+  return (
+    <li className="rounded-lg border bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="outline">{session.subject.name}</Badge>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{label}</span>
+        {session.isUrgent && open && <Badge variant="destructive">Urgent</Badge>}
+      </div>
+      <h3 className="mt-2 break-words font-medium text-gray-900">{session.title}</h3>
+      {session.description && <p className="mt-1 break-words text-sm text-gray-600">{session.description}</p>}
+      <p className="mt-2 text-xs text-gray-500">
+        {mine ? "You" : displayName(session.requester)}, {timeAgo(session.createdAt)}
+        {session.helper && `. Helper: ${session.helperId === user.id ? "you" : displayName(session.helper)}`}
+      </p>
+
+      {offering && session.status === "pending" ? (
+        <OfferForm sessionId={session.id} onCancel={() => setOffering(false)} />
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2 empty:hidden">
+          {session.status === "active" && session.meetingUrl && (
+            <Button asChild size="sm">
+              <a href={session.meetingUrl} target="_blank" rel="noopener noreferrer">
+                Join the call
+              </a>
+            </Button>
+          )}
+          {!mine && session.status === "pending" && (
+            <Button size="sm" onClick={() => setOffering(true)}>
+              Offer help
+            </Button>
+          )}
+          {mine && open && (
+            <Button size="sm" variant="outline" disabled={close.isPending} onClick={() => close.mutate()}>
+              {session.status === "active" ? "Mark as done" : "Cancel request"}
+            </Button>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+export default function LiveHelp() {
+  const { data, error, refetch } = useQuery<HelpSessionWithDetails[]>({
+    queryKey: ["/api/live-help"],
+    refetchInterval: 10_000, // so an offer shows up without reloading
+  });
+
+  return (
+    <>
+      <h1 className="text-3xl font-bold text-gray-900">Live help</h1>
+      <p className="mt-1 text-gray-600">Talk a problem through with someone on a video call</p>
+
+      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-5">
+        <section className="lg:col-span-3" aria-label="Requests">
+          <h2 className="mb-4 text-lg font-semibold text-gray-900">Requests</h2>
+          {!data && !error && <Loading />}
+          {!data && error && <LoadError message={error.message} onRetry={refetch} />}
+          {data?.length === 0 && (
+            <p className="rounded-lg border bg-white py-12 text-center text-gray-600">Nobody needs help right now.</p>
+          )}
+          <ul className="space-y-4">
+            {data?.map((session) => (
+              <SessionCard key={session.id} session={session} />
+            ))}
+          </ul>
+        </section>
+
+        <div className="space-y-6 lg:col-span-2">
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg flex items-center">
-                <Clock className="w-5 h-5 mr-2" />
-                Recent Sessions
-              </CardTitle>
+              <CardTitle className="text-lg">Ask for live help</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-3">
-                {liveSessions?.length > 0 ? (
-                  liveSessions.map((session: any) => (
-                    <div key={session.id} className="border rounded-lg p-3">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="font-medium text-sm">{session.title}</h4>
-                        <Badge className={getStatusColor(session.status)}>
-                          {session.status}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-gray-600 mb-2">
-                        {session.description || "No description"}
-                      </p>
-                      <div className="flex items-center text-xs text-gray-500">
-                        <Clock className="w-3 h-3 mr-1" />
-                        {new Date(session.createdAt).toLocaleDateString()}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-center py-4">
-                    <Video className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                    <p className="text-sm text-gray-500">No sessions yet</p>
-                  </div>
-                )}
-              </div>
+              <RequestForm />
             </CardContent>
           </Card>
-
-          {/* Guidelines */}
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg">Guidelines</CardTitle>
+              <CardTitle className="text-lg">How it works</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-3 text-sm">
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-yellow-500 mt-0.5 flex-shrink-0" />
-                  <p>Sessions are limited to 45 minutes</p>
-                </div>
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-yellow-500 mt-0.5 flex-shrink-0" />
-                  <p>Be respectful and patient with helpers</p>
-                </div>
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-yellow-500 mt-0.5 flex-shrink-0" />
-                  <p>Prepare your questions in advance</p>
-                </div>
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 text-yellow-500 mt-0.5 flex-shrink-0" />
-                  <p>Test your camera and microphone</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Stats */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Your Stats</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-gray-600">Sessions Requested</span>
-                  <span className="font-bold">0</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-gray-600">Help Provided</span>
-                  <span className="font-bold">0</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-gray-600">Average Rating</span>
-                  <span className="font-bold">N/A</span>
-                </div>
-              </div>
+              <ol className="list-decimal space-y-2 pl-5 text-sm text-gray-600">
+                {steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <p className="mt-4 text-sm text-gray-600">Helpers earn {POINTS.helpSession} points per session.</p>
             </CardContent>
           </Card>
         </div>
       </div>
-    </div>
+    </>
   );
 }

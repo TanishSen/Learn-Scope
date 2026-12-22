@@ -1,51 +1,49 @@
-import express, { type Request, Response, NextFunction } from "express";
-import { registerRoutes } from "./routes";
-import { setupVite, serveStatic, log } from "./vite";
+import { randomBytes } from "crypto";
+import { createServer } from "http";
+import connectPg from "connect-pg-simple";
+import session from "express-session";
+import createMemoryStore from "memorystore";
+import pg from "pg";
+import { createApp, handleErrors } from "./app";
+import { DbStorage } from "./db";
+import { MemStorage } from "./storage";
+import { serveStatic, setupVite } from "./vite";
 
-const app = express();
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+const production = process.env.NODE_ENV === "production";
 
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  res.on("finish", () => {
-    const duration = Date.now() - start;
-    if (path.startsWith("/api")) {
-      log(`${req.method} ${path} ${res.statusCode} in ${duration}ms`);
-    }
-  });
+/** Without a secret of its own the server makes one up, which signs everyone out when it restarts. */
+function sessionSecret(): string {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  console.warn("SESSION_SECRET is not set, so sign-ins will not survive a restart.");
+  return randomBytes(32).toString("hex");
+}
 
-  next();
-});
-
-(async () => {
-  const server = await registerRoutes(app);
-
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
-
-    if (status >= 500) console.error(err);
-    res.status(status).json({ message });
-  });
-
-  // importantly only setup vite in development and after
-  // setting up all the other routes so the catch-all route
-  // doesn't interfere with the other routes
-  if (app.get("env") === "development") {
-    await setupVite(app, server);
-  } else {
-    serveStatic(app);
+async function openStorage() {
+  if (!process.env.DATABASE_URL) {
+    console.warn("DATABASE_URL is not set, so everything is kept in memory and lost on restart.");
+    const MemoryStore = createMemoryStore(session);
+    return { storage: new MemStorage(), sessionStore: new MemoryStore({ checkPeriod: 60 * 60 * 1000 }) };
   }
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  pool.on("error", (error) => console.error("Database connection lost:", error.message));
+  const PgStore = connectPg(session);
+  return {
+    storage: await DbStorage.connect(pool),
+    sessionStore: new PgStore({ pool, tableName: "sessions" }),
+  };
+}
 
-  // ALWAYS serve the app on port 5000
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
-  const port = process.env.PORT ? parseInt(process.env.PORT) : 5000;
-  const host = process.env.NODE_ENV === "production" ? "0.0.0.0" : "localhost";
+const app = createApp({ ...(await openStorage()), sessionSecret: sessionSecret() });
+const server = createServer(app);
 
-  server.listen(port, host, () => {
-    log(`serving on ${host}:${port}`);
-  });
-})();
+if (production) serveStatic(app);
+else await setupVite(app, server);
+app.use(handleErrors);
+
+const port = Number(process.env.PORT) || 5000;
+const host = production ? "0.0.0.0" : "localhost";
+server.listen(port, host, () => console.log(`LearnScope is running on http://${host}:${port}`));
+
+process.on("SIGTERM", () => {
+  server.close(() => process.exit(0));
+});

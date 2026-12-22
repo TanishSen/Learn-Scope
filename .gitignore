@@ -1,11 +1,12 @@
 node_modules
 dist
 .DS_Store
-server/public
-vite.config.ts.*
-*.tar.gz
 
 # Local environment files
 .env
 .env.*
 !.env.example
+
+# Browser test output
+test-results
+playwright-report
