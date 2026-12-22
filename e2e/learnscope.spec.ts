@@ -6,6 +6,11 @@ const errors: string[] = [];
 async function join(browser: Browser, firstName: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (error) => errors.push(error.message));
+  await signUp(page, firstName);
+  return page;
+}
+
+async function signUp(page: Page, firstName: string) {
   const username = `${firstName.toLowerCase()}${Date.now()}`;
   await page.goto("/");
   await page.getByRole("link", { name: "Get started" }).click();
@@ -18,7 +23,11 @@ async function join(browser: Browser, firstName: string): Promise<Page> {
   await form.getByLabel("Repeat the password").fill("correct horse");
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: `Hello ${firstName}` })).toBeVisible();
-  return page;
+}
+
+async function ask(page: Page, title: string) {
+  const data = { title, description: "Asked straight through the API.", subjectId: 1 };
+  expect((await page.request.post("/api/questions", { data })).status()).toBe(201);
 }
 
 const mainNav = (page: Page) => page.getByRole("navigation", { name: "Main" }).first();
@@ -114,10 +123,116 @@ test("a server that can't be reached doesn't look like being signed out", async 
   await expect(page.getByRole("heading", { name: "Gita" })).toBeVisible();
 });
 
+test("losing the connection while starting doesn't look like being signed out", async ({ browser }) => {
+  const page = await join(browser, "Jaya");
+  await page.route("**/api/user", async (route) => {
+    await page.context().setOffline(true);
+    await route.abort();
+  });
+  await page.goto("/profile");
+  await page.waitForTimeout(1500); // past the first retry
+  await expect(page.getByRole("status")).toBeVisible();
+  await page.unroute("**/api/user");
+  await page.context().setOffline(false);
+  await expect(page.getByRole("heading", { name: "Jaya" })).toBeVisible();
+});
+
 test("signing out hides the pages again", async ({ browser }) => {
   const page = await join(browser, "Eve");
+  await mainNav(page).getByRole("link", { name: "Community" }).click();
+
+  // Every page reloads the account. Here that reply is so slow that it arrives after signing out.
+  const account = await (await page.request.get("/api/user")).json();
+  let arrive = () => {};
+  const slow = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route("**/api/user", async (route) => {
+    await slow;
+    await route.fulfill({ json: account });
+  });
+  const reload = page.waitForRequest("**/api/user");
+  await mainNav(page).getByRole("link", { name: "Dashboard" }).click();
+  await reload;
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("link", { name: "Get started" })).toBeVisible();
+  arrive();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("link", { name: "Get started" })).toBeVisible();
+  await page.unroute("**/api/user");
+
   await page.goto("/profile");
   await expect(page.getByRole("heading", { name: "Sign in or create an account" })).toBeVisible();
+});
+
+test("signing out of a page other than the first one goes back to the start", async ({ browser }) => {
+  const page = await join(browser, "Kofi");
+  await mainNav(page).getByRole("link", { name: "Profile" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Get started" })).toBeVisible();
+  await expect(page).toHaveURL("/");
+});
+
+test("switching accounts in one tab leaves nothing behind in the other", async ({ browser }) => {
+  const title = `Hana's question ${Date.now()}`;
+  const page = await join(browser, "Hana");
+  await ask(page, title);
+  await mainNav(page).getByRole("link", { name: "Live Help" }).click();
+  await page.getByLabel("What do you need help with?").fill("Hana's draft");
+  await mainNav(page).getByRole("link", { name: "Profile" }).click();
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await signUp(other, "Ivan");
+
+  await page.route("**/api/me/**", () => {}); // never answers, so only what was kept can show up
+  await mainNav(page).getByRole("link", { name: "Live Help" }).click();
+  await expect(page.getByRole("link", { name: "Your profile" })).toContainText("Ivan");
+  await expect(page.getByLabel("What do you need help with?")).toHaveValue("");
+  await mainNav(page).getByRole("link", { name: "Profile" }).click();
+  await expect(page.getByRole("heading", { name: "Ivan" })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByRole("status")).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toHaveCount(0);
+});
+
+test("searching keeps the chosen subject", async ({ browser }) => {
+  const page = await join(browser, "Lena");
+  await page.addInitScript(() => Reflect.deleteProperty(URLSearchParams.prototype, "size")); // Safari 16 has no size
+  await page.goto("/community");
+  await page.getByRole("button", { name: "Physics" }).click();
+  await expect(page).toHaveURL(/\/community\?subject=4$/);
+  await page.getByRole("searchbox").fill("gravity");
+  await page.getByRole("searchbox").press("Enter");
+  await expect(page.getByText("Results for “gravity”")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Physics" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "Clear search" }).click();
+  await expect(page).toHaveURL(/\/community\?subject=4$/);
+
+  // A form whose subjects can't be loaded says so.
+  await page.route("**/api/subjects", (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+  await page.goto("/ask-question");
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await page.unroute("**/api/subjects");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("combobox", { name: "Subject" }).click();
+  await expect(page.getByRole("option", { name: "Physics" })).toBeVisible();
+});
+
+test("long lists can be read to the end", async ({ browser }) => {
+  const list = `List ${Date.now()}`;
+  const page = await join(browser, "Mina");
+  for (let i = 1; i <= 21; i++) await ask(page, `${list} question ${i}.`);
+  const cards = page.getByRole("link", { name: list });
+
+  await page.goto(`/community?${new URLSearchParams({ search: list })}`);
+  await expect(cards).toHaveCount(20);
+  await ask(page, `${list} question 22.`); // pushes question 2 on to the second page as well
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByRole("link", { name: `${list} question 1.` })).toBeVisible();
+  await expect(page.getByRole("link", { name: `${list} question 2.` })).toHaveCount(1);
+
+  await mainNav(page).getByRole("link", { name: "Profile" }).click();
+  await expect(cards).toHaveCount(20);
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(cards).toHaveCount(22);
 });
