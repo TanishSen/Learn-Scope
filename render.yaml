@@ -6,9 +6,12 @@ services:
     plan: starter
     buildCommand: npm install && npm run build
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: SESSION_SECRET
         generateValue: true
-    healthCheckPath: /
+      # The connection string of a PostgreSQL database. Leave it empty to run in memory.
+      - key: DATABASE_URL
+        sync: false

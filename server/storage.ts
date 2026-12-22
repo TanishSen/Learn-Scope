@@ -1,351 +1,315 @@
-import {
-  users,
-  subjects,
-  questions,
-  answers,
-  liveHelpSessions,
-  userSubjects,
-  activities,
-  type User,
-  type UpsertUser,
-  type Subject,
-  type Question,
-  type Answer,
-  type LiveHelpSession,
-  type UserSubject,
-  type Activity,
-  type InsertQuestion,
-  type InsertAnswer,
-  type InsertLiveHelpSession,
-  type InsertUserSubject,
-  type InsertActivity,
-  type InsertUserInput,
+import type {
+  Activity,
+  ActivityWithUser,
+  Answer,
+  AnswerWithAuthor,
+  AnswerWithQuestion,
+  CommunityStats,
+  HelpSession,
+  HelpSessionWithDetails,
+  NewAnswer,
+  NewHelpSession,
+  NewQuestion,
+  NewUser,
+  PublicUser,
+  Question,
+  QuestionWithDetails,
+  Subject,
+  User,
 } from "@shared/schema";
+import { POINTS } from "@shared/schema";
 
-/** The part of an account that other people can see. */
-export type PublicUser = Pick<User, "id" | "username" | "firstName" | "lastName" | "profileImageUrl">;
-
-export interface DashboardData {
-  recentQuestions: Question[];
-  recentActivities: Activity[];
-  onlineUsers: PublicUser[];
+export interface QuestionFilter {
+  search?: string;
+  subjectId?: number;
+  userId?: number;
+  limit?: number;
+  offset?: number;
 }
 
-// Interface for storage operations
 export interface IStorage {
-  // User operations (for local authentication)
-  getUser(id: string): Promise<User | undefined>;
+  getUser(id: number): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
-  createUser(user: Omit<InsertUserInput, 'confirmPassword'>): Promise<User>;
-  updateUserStats(userId: string, stats: { rewardPoints?: number; totalAnswers?: number; totalQuestions?: number }): Promise<void>;
-  
-  // Subject operations
-  getSubjects(): Promise<Subject[]>;
-  createDefaultSubjects(): Promise<void>;
-  
-  // Question operations
-  getQuestions(limit?: number, offset?: number): Promise<Question[]>;
-  getQuestionById(id: number): Promise<Question | undefined>;
-  getQuestionsByUser(userId: string): Promise<Question[]>;
-  getQuestionsBySubject(subjectId: number): Promise<Question[]>;
-  createQuestion(question: InsertQuestion): Promise<Question>;
-  updateQuestion(id: number, updates: Partial<Question>): Promise<Question | undefined>;
-  
-  // Answer operations
-  getAnswersByQuestion(questionId: number): Promise<Answer[]>;
-  createAnswer(answer: InsertAnswer): Promise<Answer>;
-  
-  // Live help operations
-  getLiveHelpSessions(status?: string): Promise<LiveHelpSession[]>;
-  createLiveHelpSession(session: InsertLiveHelpSession): Promise<LiveHelpSession>;
-  updateLiveHelpSession(id: number, updates: Partial<LiveHelpSession>): Promise<LiveHelpSession | undefined>;
-  
-  // User subject operations
-  getUserSubjects(userId: string): Promise<UserSubject[]>;
-  createUserSubject(userSubject: InsertUserSubject): Promise<UserSubject>;
-  
-  // Activity operations
-  getRecentActivities(limit?: number): Promise<Activity[]>;
-  createActivity(activity: InsertActivity): Promise<Activity>;
-  
-  // Dashboard operations
+  createUser(user: NewUser): Promise<User>;
+  updateUser(id: number, updates: Partial<NewUser>): Promise<User | undefined>;
+  /** People seen in the last few minutes, most recent first. */
   getOnlineUsers(limit?: number): Promise<PublicUser[]>;
-  getDashboardStats(userId: string): Promise<DashboardData>;
+
+  getSubjects(): Promise<Subject[]>;
+
+  getQuestions(filter?: QuestionFilter): Promise<QuestionWithDetails[]>;
+  getQuestion(id: number): Promise<QuestionWithDetails | undefined>;
+  createQuestion(question: NewQuestion): Promise<Question>;
+  addView(questionId: number): Promise<void>;
+
+  getAnswers(questionId: number): Promise<AnswerWithAuthor[]>;
+  getAnswersByUser(userId: number): Promise<AnswerWithQuestion[]>;
+  createAnswer(answer: NewAnswer): Promise<Answer>;
+  /** Marks the question solved. Returns false if the answer isn't there or one was already accepted. */
+  acceptAnswer(questionId: number, answerId: number): Promise<boolean>;
+
+  /** Open requests come first, starting with the ones this person is part of. Then the newest closed ones. */
+  getHelpSessions(userId: number, limit?: number): Promise<HelpSessionWithDetails[]>;
+  getHelpSession(id: number): Promise<HelpSession | undefined>;
+  createHelpSession(session: NewHelpSession): Promise<HelpSession>;
+  /** Returns undefined if someone else got there first. */
+  offerHelp(id: number, helperId: number, meetingUrl: string): Promise<HelpSession | undefined>;
+  closeHelpSession(id: number): Promise<HelpSession | undefined>;
+  /** Lets someone else help instead. Nobody earns points. Returns undefined if nobody was helping. */
+  reopenHelpSession(id: number): Promise<HelpSession | undefined>;
+
+  getActivities(limit?: number): Promise<ActivityWithUser[]>;
+  addActivity(userId: number, description: string): Promise<void>;
+  getStats(): Promise<CommunityStats>;
 }
 
+export const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+export const TOP_HELPERS = 5;
+
+export const SUBJECTS = ["Computer Science", "Mathematics", "Chemistry", "Physics", "English", "Biology"];
+
+export function toPublicUser({ id, username, firstName, lastName }: PublicUser): PublicUser {
+  return { id, username, firstName, lastName };
+}
+
+const newestFirst = (a: { id: number }, b: { id: number }) => b.id - a.id;
+
+/** Keeps everything in memory, for trying the app without a database. Restarting clears it. */
 export class MemStorage implements IStorage {
-  private users: Map<number, User> = new Map();
-  private subjects: Map<number, Subject> = new Map();
-  private questions: Map<number, Question> = new Map();
-  private answers: Map<number, Answer> = new Map();
-  private liveHelpSessions: Map<number, LiveHelpSession> = new Map();
-  private userSubjects: Map<number, UserSubject> = new Map();
-  private activities: Map<number, Activity> = new Map();
-  
-  private currentId = 1;
-  private currentUserId = 1;
-  private currentSubjectId = 1;
-  private currentUserSubjectId = 1;
-  private currentActivityId = 1;
-  private currentLiveHelpSessionId = 1;
+  private users: User[] = [];
+  private questions: Question[] = [];
+  private answers: Answer[] = [];
+  private sessions: HelpSession[] = [];
+  private activities: Activity[] = [];
+  private subjects: Subject[] = SUBJECTS.map((name, i) => ({ id: i + 1, name }));
 
-  constructor() {
-    this.initializeDefaultData();
+  private publicUser(id: number): PublicUser {
+    return toPublicUser(this.users.find((u) => u.id === id)!);
   }
 
-  private async initializeDefaultData() {
-    await this.createDefaultSubjects();
+  private subject(id: number): Subject {
+    return this.subjects.find((s) => s.id === id)!;
   }
 
-  // User operations
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(parseInt(id));
+  private withDetails = (question: Question): QuestionWithDetails => ({
+    ...question,
+    author: this.publicUser(question.userId),
+    subject: this.subject(question.subjectId),
+  });
+
+  async getUser(id: number) {
+    return this.users.find((u) => u.id === id);
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(user => user.username === username);
+  async getUserByUsername(username: string) {
+    return this.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
   }
 
-  async getUserByEmail(email: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(user => user.email === email);
+  async getUserByEmail(email: string) {
+    return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
   }
 
-  async createUser(userData: Omit<InsertUserInput, 'confirmPassword'>): Promise<User> {
-    const newUser: User = {
-      id: this.currentUserId++,
-      username: userData.username,
-      email: userData.email,
-      password: userData.password,
-      firstName: userData.firstName || null,
-      lastName: userData.lastName || null,
-      profileImageUrl: userData.profileImageUrl || null,
-      college: userData.college || null,
+  async createUser(data: NewUser) {
+    if ((await this.getUserByUsername(data.username)) || (await this.getUserByEmail(data.email))) {
+      throw Object.assign(new Error("Username or email is taken"), { code: "23505" }); // as PostgreSQL does
+    }
+    const user: User = {
+      firstName: null,
+      lastName: null,
+      college: null,
       rewardPoints: 0,
-      totalAnswers: 0,
       totalQuestions: 0,
-      following: 0,
-      followers: 0,
-      isOnline: true,
+      totalAnswers: 0,
+      totalSessions: 0,
       lastSeen: new Date(),
       createdAt: new Date(),
-      updatedAt: new Date(),
+      ...data,
+      id: this.users.length + 1,
     };
-    this.users.set(newUser.id, newUser);
-    return newUser;
+    this.users.push(user);
+    return user;
   }
 
-  async updateUserStats(userId: string, stats: { rewardPoints?: number; totalAnswers?: number; totalQuestions?: number }): Promise<void> {
-    const user = this.users.get(parseInt(userId));
-    if (user) {
-      const updatedUser = { ...user, ...stats, updatedAt: new Date() };
-      this.users.set(parseInt(userId), updatedUser);
-    }
+  async updateUser(id: number, updates: Partial<NewUser>) {
+    const user = await this.getUser(id);
+    return user && Object.assign(user, updates);
   }
 
-  // Subject operations
-  async getSubjects(): Promise<Subject[]> {
-    return Array.from(this.subjects.values());
+  async getOnlineUsers(limit = 10) {
+    const since = Date.now() - ONLINE_WINDOW_MS;
+    return this.users
+      .filter((u) => u.lastSeen.getTime() > since)
+      .sort((a, b) => b.lastSeen.getTime() - a.lastSeen.getTime())
+      .slice(0, limit)
+      .map(toPublicUser);
   }
 
-  async createDefaultSubjects(): Promise<void> {
-    const defaultSubjects = [
-      { name: "Computer Science", icon: "fas fa-laptop", color: "blue" },
-      { name: "Mathematics", icon: "fas fa-calculator", color: "purple" },
-      { name: "Chemistry", icon: "fas fa-flask", color: "green" },
-      { name: "Physics", icon: "fas fa-atom", color: "red" },
-      { name: "English", icon: "fas fa-book", color: "yellow" },
-      { name: "Biology", icon: "fas fa-dna", color: "indigo" },
-    ];
-
-    for (const subject of defaultSubjects) {
-      if (!Array.from(this.subjects.values()).some(s => s.name === subject.name)) {
-        const newSubject: Subject = {
-          id: this.currentSubjectId++,
-          ...subject,
-          createdAt: new Date(),
-        };
-        this.subjects.set(newSubject.id, newSubject);
-      }
-    }
+  async getSubjects() {
+    return this.subjects;
   }
 
-  // Question operations
-  async getQuestions(limit = 20, offset = 0): Promise<Question[]> {
-    const allQuestions = Array.from(this.questions.values())
-      .sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime())
-      .slice(offset, offset + limit);
-    return allQuestions;
+  async getQuestions({ search, subjectId, userId, limit = 20, offset = 0 }: QuestionFilter = {}) {
+    const text = search?.toLowerCase();
+    return this.questions
+      .filter(
+        (q) =>
+          (!subjectId || q.subjectId === subjectId) &&
+          (!userId || q.userId === userId) &&
+          (!text || `${q.title}\n${q.description}`.toLowerCase().includes(text)),
+      )
+      .sort(newestFirst)
+      .slice(offset, offset + limit)
+      .map(this.withDetails);
   }
 
-  async getQuestionById(id: number): Promise<Question | undefined> {
-    return this.questions.get(id);
+  async getQuestion(id: number) {
+    const question = this.questions.find((q) => q.id === id);
+    return question && this.withDetails(question);
   }
 
-  async getQuestionsByUser(userId: string): Promise<Question[]> {
-    return Array.from(this.questions.values())
-      .filter(q => q.userId === userId)
-      .sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime());
-  }
-
-  async getQuestionsBySubject(subjectId: number): Promise<Question[]> {
-    return Array.from(this.questions.values())
-      .filter(q => q.subjectId === subjectId)
-      .sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime());
-  }
-
-  async createQuestion(questionData: InsertQuestion): Promise<Question> {
-    const newQuestion: Question = {
-      id: this.currentId++,
-      ...questionData,
-      isUrgent: questionData.isUrgent ?? false,
+  async createQuestion(data: NewQuestion) {
+    const question: Question = {
+      isUrgent: false,
       isResolved: false,
       viewCount: 0,
       answersCount: 0,
       createdAt: new Date(),
-      updatedAt: new Date(),
+      ...data,
+      id: this.questions.length + 1,
     };
-    this.questions.set(newQuestion.id, newQuestion);
-    
-    // Update user stats
-    await this.updateUserStats(questionData.userId, { totalQuestions: (await this.getUser(questionData.userId))?.totalQuestions! + 1 });
-    
-    return newQuestion;
+    this.questions.push(question);
+    const user = await this.getUser(question.userId);
+    if (user) user.totalQuestions += 1;
+    return question;
   }
 
-  async updateQuestion(id: number, updates: Partial<Question>): Promise<Question | undefined> {
-    const question = this.questions.get(id);
-    if (question) {
-      const updatedQuestion = { ...question, ...updates, updatedAt: new Date() };
-      this.questions.set(id, updatedQuestion);
-      return updatedQuestion;
-    }
-    return undefined;
+  async addView(questionId: number) {
+    const question = this.questions.find((q) => q.id === questionId);
+    if (question) question.viewCount += 1;
   }
 
-  // Answer operations
-  async getAnswersByQuestion(questionId: number): Promise<Answer[]> {
-    return Array.from(this.answers.values())
-      .filter(a => a.questionId === questionId)
-      .sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime());
+  async getAnswers(questionId: number) {
+    return this.answers
+      .filter((a) => a.questionId === questionId)
+      .sort((a, b) => Number(b.isAccepted) - Number(a.isAccepted) || a.id - b.id)
+      .map((answer) => ({ ...answer, author: this.publicUser(answer.userId) }));
   }
 
-  async createAnswer(answerData: InsertAnswer): Promise<Answer> {
-    const newAnswer: Answer = {
-      id: this.currentId++,
-      ...answerData,
-      isAccepted: false,
-      votesCount: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+  async getAnswersByUser(userId: number) {
+    return this.answers
+      .filter((a) => a.userId === userId)
+      .sort(newestFirst)
+      .map((answer) => {
+        const { id, title } = this.questions.find((q) => q.id === answer.questionId)!;
+        return { ...answer, question: { id, title } };
+      });
+  }
+
+  async createAnswer(data: NewAnswer) {
+    const answer: Answer = { isAccepted: false, createdAt: new Date(), ...data, id: this.answers.length + 1 };
+    this.answers.push(answer);
+    const question = this.questions.find((q) => q.id === answer.questionId)!;
+    question.answersCount += 1;
+    const user = this.users.find((u) => u.id === answer.userId)!;
+    user.totalAnswers += 1;
+    if (question.userId !== user.id) user.rewardPoints += POINTS.answer;
+    return answer;
+  }
+
+  async acceptAnswer(questionId: number, answerId: number) {
+    const question = this.questions.find((q) => q.id === questionId);
+    const answer = this.answers.find((a) => a.id === answerId && a.questionId === questionId);
+    if (!question || !answer || question.isResolved) return false;
+    question.isResolved = true;
+    answer.isAccepted = true;
+    const helper = this.users.find((u) => u.id === answer.userId)!;
+    if (helper.id !== question.userId) helper.rewardPoints += POINTS.acceptedAnswer;
+    return true;
+  }
+
+  async getHelpSessions(userId: number, limit = 20) {
+    const rank = ({ status, requesterId, helperId }: HelpSession) => {
+      if (status !== "pending" && status !== "active") return 2;
+      return requesterId === userId || helperId === userId ? 0 : 1;
     };
-    this.answers.set(newAnswer.id, newAnswer);
-    
-    // Update question answer count
-    const question = this.questions.get(answerData.questionId);
-    if (question) {
-      await this.updateQuestion(answerData.questionId, { answersCount: (question.answersCount ?? 0) + 1 });
-    }
-    
-    // Update user stats
-    await this.updateUserStats(answerData.userId, { totalAnswers: (await this.getUser(answerData.userId))?.totalAnswers! + 1 });
-    
-    return newAnswer;
-  }
-
-  // Live help operations
-  async getLiveHelpSessions(status?: string): Promise<LiveHelpSession[]> {
-    const allSessions = Array.from(this.liveHelpSessions.values());
-    if (status) {
-      return allSessions.filter(s => s.status === status);
-    }
-    return allSessions.sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime());
-  }
-
-  async createLiveHelpSession(sessionData: InsertLiveHelpSession): Promise<LiveHelpSession> {
-    const newSession: LiveHelpSession = {
-      id: this.currentLiveHelpSessionId++,
-      ...sessionData,
-      description: sessionData.description ?? null,
-      isUrgent: sessionData.isUrgent ?? false,
-      helperId: sessionData.helperId ?? null,
-      startedAt: sessionData.startedAt ?? null,
-      endedAt: sessionData.endedAt ?? null,
-      duration: sessionData.duration ?? null,
-      status: "pending",
-      createdAt: new Date(),
-    };
-    this.liveHelpSessions.set(newSession.id, newSession);
-    return newSession;
-  }
-
-  async updateLiveHelpSession(id: number, updates: Partial<LiveHelpSession>): Promise<LiveHelpSession | undefined> {
-    const session = this.liveHelpSessions.get(id);
-    if (session) {
-      const updatedSession = { ...session, ...updates };
-      this.liveHelpSessions.set(id, updatedSession);
-      return updatedSession;
-    }
-    return undefined;
-  }
-
-  // User subject operations
-  async getUserSubjects(userId: string): Promise<UserSubject[]> {
-    return Array.from(this.userSubjects.values())
-      .filter(us => us.userId === userId);
-  }
-
-  async createUserSubject(userSubjectData: InsertUserSubject): Promise<UserSubject> {
-    const newUserSubject: UserSubject = {
-      id: this.currentUserSubjectId++,
-      ...userSubjectData,
-      proficiencyLevel: userSubjectData.proficiencyLevel || "beginner",
-      canHelp: userSubjectData.canHelp !== undefined ? userSubjectData.canHelp : true,
-      createdAt: new Date(),
-    };
-    this.userSubjects.set(newUserSubject.id, newUserSubject);
-    return newUserSubject;
-  }
-
-  // Activity operations
-  async getRecentActivities(limit = 10): Promise<Activity[]> {
-    return Array.from(this.activities.values())
-      .sort((a, b) => b.createdAt!.getTime() - a.createdAt!.getTime())
-      .slice(0, limit);
-  }
-
-  async createActivity(activityData: InsertActivity): Promise<Activity> {
-    const newActivity: Activity = {
-      id: this.currentActivityId++,
-      ...activityData,
-      entityId: activityData.entityId ?? null,
-      createdAt: new Date(),
-    };
-    this.activities.set(newActivity.id, newActivity);
-    return newActivity;
-  }
-
-  // Dashboard operations
-  async getOnlineUsers(limit = 10): Promise<PublicUser[]> {
-    return Array.from(this.users.values())
-      .filter(u => u.isOnline)
-      .sort((a, b) => b.lastSeen!.getTime() - a.lastSeen!.getTime())
+    return [...this.sessions]
+      .sort((a, b) => rank(a) - rank(b) || newestFirst(a, b))
       .slice(0, limit)
-      .map(({ id, username, firstName, lastName, profileImageUrl }) => ({
-        id, username, firstName, lastName, profileImageUrl,
+      .map((session) => ({
+        ...session,
+        requester: this.publicUser(session.requesterId),
+        helper: session.helperId ? this.publicUser(session.helperId) : null,
+        subject: this.subject(session.subjectId),
       }));
   }
 
-  async getDashboardStats(userId: string): Promise<DashboardData> {
-    const recentQuestions = await this.getQuestionsByUser(userId);
-    const recentActivities = await this.getRecentActivities(5);
-    
+  async getHelpSession(id: number) {
+    return this.sessions.find((s) => s.id === id);
+  }
+
+  async createHelpSession(data: NewHelpSession) {
+    const session: HelpSession = {
+      description: null,
+      helperId: null,
+      meetingUrl: null,
+      isUrgent: false,
+      status: "pending",
+      createdAt: new Date(),
+      ...data,
+      id: this.sessions.length + 1,
+    };
+    this.sessions.push(session);
+    return session;
+  }
+
+  async offerHelp(id: number, helperId: number, meetingUrl: string) {
+    const session = await this.getHelpSession(id);
+    if (session?.status !== "pending") return undefined;
+    return Object.assign(session, { helperId, meetingUrl, status: "active" as const });
+  }
+
+  async closeHelpSession(id: number) {
+    const session = await this.getHelpSession(id);
+    if (session?.status === "pending") {
+      session.status = "cancelled";
+      return session;
+    }
+    if (session?.status !== "active") return undefined;
+    session.status = "completed";
+    const helper = this.users.find((u) => u.id === session.helperId)!;
+    helper.totalSessions += 1;
+    helper.rewardPoints += POINTS.helpSession;
+    return session;
+  }
+
+  async reopenHelpSession(id: number) {
+    const session = await this.getHelpSession(id);
+    if (session?.status !== "active") return undefined;
+    return Object.assign(session, { helperId: null, meetingUrl: null, status: "pending" as const });
+  }
+
+  async getActivities(limit = 10) {
+    return [...this.activities]
+      .sort(newestFirst)
+      .slice(0, limit)
+      .map((activity) => ({ ...activity, user: this.publicUser(activity.userId) }));
+  }
+
+  async addActivity(userId: number, description: string) {
+    this.activities.push({ id: this.activities.length + 1, userId, description, createdAt: new Date() });
+  }
+
+  async getStats() {
     return {
-      recentQuestions: recentQuestions.slice(0, 3),
-      recentActivities,
-      onlineUsers: await this.getOnlineUsers(6),
+      questions: this.questions.length,
+      resolved: this.questions.filter((q) => q.isResolved).length,
+      members: this.users.length,
+      topHelpers: this.users
+        .filter((u) => u.rewardPoints > 0)
+        .sort((a, b) => b.rewardPoints - a.rewardPoints || a.id - b.id)
+        .slice(0, TOP_HELPERS)
+        .map((u) => ({ ...toPublicUser(u), rewardPoints: u.rewardPoints })),
     };
   }
 }
-
-export const storage = new MemStorage();

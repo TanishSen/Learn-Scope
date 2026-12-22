@@ -1,62 +1,64 @@
-import { Switch, Route } from "wouter";
-import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { useAuth, AuthProvider } from "@/hooks/useAuth";
-import NotFound from "@/pages/not-found";
-import Landing from "@/pages/Landing";
-import Dashboard from "@/pages/Dashboard";
-import Community from "@/pages/Community";
-import AskQuestion from "@/pages/AskQuestion";
-import LiveHelp from "@/pages/LiveHelp";
-import Profile from "@/pages/Profile";
-import AuthPage from "@/pages/AuthPage";
+import { Redirect, Route, Switch } from "wouter";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import Layout from "@/components/Layout";
+import LoadError from "@/components/LoadError";
+import Loading from "@/components/Loading";
+import { Toaster } from "@/components/ui/toaster";
+import { AuthProvider, useAuth } from "@/hooks/useAuth";
+import { queryClient } from "@/lib/queryClient";
+import AskQuestion from "@/pages/AskQuestion";
+import AuthPage from "@/pages/AuthPage";
+import Community from "@/pages/Community";
+import Dashboard from "@/pages/Dashboard";
+import Landing from "@/pages/Landing";
+import LiveHelp from "@/pages/LiveHelp";
+import NotFound from "@/pages/not-found";
+import Profile from "@/pages/Profile";
+import QuestionPage from "@/pages/QuestionPage";
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isLoading, error, retry } = useAuth();
+  if (isLoading) return <Loading className="min-h-screen" />;
+  if (error) return <LoadError message={error.message} onRetry={retry} />;
 
-  if (isLoading) {
+  if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-      </div>
+      <Switch>
+        <Route path="/" component={Landing} />
+        {/* Any other address asks people to sign in, and shows that page once they have. */}
+        <Route component={AuthPage} />
+      </Switch>
     );
   }
 
   return (
-    <Switch>
-      {!isAuthenticated ? (
-        <>
-          <Route path="/" component={Landing} />
-          <Route path="/auth" component={AuthPage} />
-        </>
-      ) : (
-        <Layout>
-          <Route path="/" component={Dashboard} />
-          <Route path="/community" component={Community} />
-          <Route path="/ask-question" component={AskQuestion} />
-          <Route path="/live-help" component={LiveHelp} />
-          <Route path="/profile" component={Profile} />
-        </Layout>
-      )}
-      <Route component={NotFound} />
-    </Switch>
+    <Layout>
+      <Switch>
+        <Route path="/" component={Dashboard} />
+        <Route path="/auth">
+          <Redirect to="/" replace />
+        </Route>
+        <Route path="/community" component={Community} />
+        <Route path="/questions/:id">{({ id }) => <QuestionPage key={id} id={id} />}</Route>
+        <Route path="/ask-question" component={AskQuestion} />
+        <Route path="/live-help" component={LiveHelp} />
+        <Route path="/profile" component={Profile} />
+        <Route component={NotFound} />
+      </Switch>
+    </Layout>
   );
 }
 
-function App() {
+export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <TooltipProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
           <Toaster />
           <Router />
-        </TooltipProvider>
-      </AuthProvider>
-    </QueryClientProvider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }
-
-export default App;
