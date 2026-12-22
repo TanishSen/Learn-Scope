@@ -44,13 +44,7 @@ function SignIn() {
     <Form {...form}>
       <form onSubmit={form.handleSubmit((details) => loginMutation.mutate(details))} className="space-y-4">
         <TextField name="username" label="Username" autoComplete="username" />
-        <TextField
-         
-          name="password"
-          label="Password"
-          type="password"
-          autoComplete="current-password"
-        />
+        <TextField name="password" label="Password" type="password" autoComplete="current-password" />
         <Button type="submit" className="w-full" disabled={loginMutation.isPending}>
           {loginMutation.isPending ? "Signing in…" : "Sign in"}
         </Button>
@@ -85,7 +79,6 @@ function SignUp() {
         <TextField name="college" label="College (optional)" autoComplete="organization" />
         <TextField name="password" label="Password" type="password" autoComplete="new-password" />
         <TextField
-         
           name="confirmPassword"
           label="Repeat the password"
           type="password"
@@ -118,10 +111,11 @@ export default function AuthPage() {
               <TabsTrigger value="login">Sign in</TabsTrigger>
               <TabsTrigger value="register">Sign up</TabsTrigger>
             </TabsList>
-            <TabsContent value="login">
+            {/* Both stay in the page, so switching tabs keeps what was typed. */}
+            <TabsContent value="login" forceMount className="data-[state=inactive]:hidden">
               <SignIn />
             </TabsContent>
-            <TabsContent value="register">
+            <TabsContent value="register" forceMount className="data-[state=inactive]:hidden">
               <SignUp />
             </TabsContent>
           </Tabs>

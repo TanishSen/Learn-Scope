@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CheckCircle2, MessageSquare, Star, Trophy, Video } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { Link } from "wouter";
+import LoadError from "@/components/LoadError";
+import Loading from "@/components/Loading";
 import QuestionCard from "@/components/QuestionCard";
 import UserAvatar from "@/components/UserAvatar";
 import { Button } from "@/components/ui/button";
@@ -81,11 +83,18 @@ function EditForm({ user, onDone }: { user: ProfileType; onDone: () => void }) {
   );
 }
 
+function List<T>({ query, empty, children }: { query: UseQueryResult<T[]>; empty: string; children: (item: T) => ReactNode }) {
+  const { data, error, refetch } = query;
+  if (!data) return error ? <LoadError message={error.message} onRetry={refetch} /> : <Loading />;
+  if (data.length === 0) return <p className="py-8 text-center text-gray-600">{empty}</p>;
+  return data.map(children);
+}
+
 export default function Profile() {
   const user = useUser();
   const [editing, setEditing] = useState(false);
-  const { data: questions = [] } = useQuery<QuestionWithDetails[]>({ queryKey: ["/api/me/questions"] });
-  const { data: answers = [] } = useQuery<AnswerWithQuestion[]>({ queryKey: ["/api/me/answers"] });
+  const questions = useQuery<QuestionWithDetails[]>({ queryKey: ["/api/me/questions"] });
+  const answers = useQuery<AnswerWithQuestion[]>({ queryKey: ["/api/me/answers"] });
 
   const stats = [
     ["Points", user.rewardPoints],
@@ -141,32 +150,32 @@ export default function Profile() {
         </TabsList>
 
         <TabsContent value="questions" className="mt-4 space-y-4">
-          {questions.length === 0 && <p className="py-8 text-center text-gray-600">You haven't asked anything yet.</p>}
-          {questions.map((question) => (
-            <QuestionCard key={question.id} question={question} />
-          ))}
+          <List query={questions} empty="You haven't asked anything yet.">
+            {(question) => <QuestionCard key={question.id} question={question} />}
+          </List>
         </TabsContent>
 
         <TabsContent value="answers" className="mt-4 space-y-4">
-          {answers.length === 0 && <p className="py-8 text-center text-gray-600">You haven't answered anything yet.</p>}
-          {answers.map((answer) => (
-            <Link
-              key={answer.id}
-              href={`/questions/${answer.question.id}`}
-              className="block rounded-lg border bg-white p-4 transition-colors hover:border-green-300 hover:bg-green-50"
-            >
-              <h3 className="break-words font-medium text-gray-900">{answer.question.title}</h3>
-              <p className="mt-1 line-clamp-2 break-words text-sm text-gray-600">{answer.content}</p>
-              <p className="mt-2 flex items-center gap-2 text-xs text-gray-500">
-                {timeAgo(answer.createdAt)}
-                {answer.isAccepted && (
-                  <span className="flex items-center gap-1 font-medium text-green-700">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Accepted
-                  </span>
-                )}
-              </p>
-            </Link>
-          ))}
+          <List query={answers} empty="You haven't answered anything yet.">
+            {(answer) => (
+              <Link
+                key={answer.id}
+                href={`/questions/${answer.question.id}`}
+                className="block rounded-lg border bg-white p-4 transition-colors hover:border-green-300 hover:bg-green-50"
+              >
+                <h3 className="break-words font-medium text-gray-900">{answer.question.title}</h3>
+                <p className="mt-1 line-clamp-2 break-words text-sm text-gray-600">{answer.content}</p>
+                <p className="mt-2 flex items-center gap-2 text-xs text-gray-500">
+                  {timeAgo(answer.createdAt)}
+                  {answer.isAccepted && (
+                    <span className="flex items-center gap-1 font-medium text-green-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Accepted
+                    </span>
+                  )}
+                </p>
+              </Link>
+            )}
+          </List>
         </TabsContent>
 
         <TabsContent value="achievements" className="mt-4 grid gap-4 sm:grid-cols-2">

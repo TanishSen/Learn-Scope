@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "@/hooks/use-draft";
 import { useToast } from "@/hooks/use-toast";
 import { useUser } from "@/hooks/useAuth";
 import { displayName, plural, timeAgo } from "@/lib/format";
@@ -20,10 +21,11 @@ import { answerSchema, type AnswerInput, type QuestionPage as Question } from "@
 function AnswerForm({ questionId }: { questionId: number }) {
   const { toast } = useToast();
   const form = useForm({ resolver: zodResolver(answerSchema), defaultValues: { content: "" } });
+  const { clearDraft } = useDraft(`answer:${questionId}`, form);
   const answer = useMutation({
     mutationFn: (input: AnswerInput) => apiRequest("POST", `/api/questions/${questionId}/answers`, input),
     onSuccess: () => {
-      form.reset();
+      clearDraft();
       return refreshAll();
     },
     onError: (error) =>

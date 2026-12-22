@@ -49,12 +49,15 @@ export interface IStorage {
   /** Marks the question solved. Returns false if the answer isn't there or one was already accepted. */
   acceptAnswer(questionId: number, answerId: number): Promise<boolean>;
 
-  getHelpSessions(limit?: number): Promise<HelpSessionWithDetails[]>;
+  /** Open requests come first, starting with the ones this person is part of. Then the newest closed ones. */
+  getHelpSessions(userId: number, limit?: number): Promise<HelpSessionWithDetails[]>;
   getHelpSession(id: number): Promise<HelpSession | undefined>;
   createHelpSession(session: NewHelpSession): Promise<HelpSession>;
   /** Returns undefined if someone else got there first. */
   offerHelp(id: number, helperId: number, meetingUrl: string): Promise<HelpSession | undefined>;
   closeHelpSession(id: number): Promise<HelpSession | undefined>;
+  /** Lets someone else help instead. Nobody earns points. Returns undefined if nobody was helping. */
+  reopenHelpSession(id: number): Promise<HelpSession | undefined>;
 
   getActivities(limit?: number): Promise<ActivityWithUser[]>;
   addActivity(userId: number, description: string): Promise<void>;
@@ -108,6 +111,9 @@ export class MemStorage implements IStorage {
   }
 
   async createUser(data: NewUser) {
+    if ((await this.getUserByUsername(data.username)) || (await this.getUserByEmail(data.email))) {
+      throw Object.assign(new Error("Username or email is taken"), { code: "23505" }); // as PostgreSQL does
+    }
     const user: User = {
       firstName: null,
       lastName: null,
@@ -222,9 +228,13 @@ export class MemStorage implements IStorage {
     return true;
   }
 
-  async getHelpSessions(limit = 20) {
+  async getHelpSessions(userId: number, limit = 20) {
+    const rank = ({ status, requesterId, helperId }: HelpSession) => {
+      if (status !== "pending" && status !== "active") return 2;
+      return requesterId === userId || helperId === userId ? 0 : 1;
+    };
     return [...this.sessions]
-      .sort(newestFirst)
+      .sort((a, b) => rank(a) - rank(b) || newestFirst(a, b))
       .slice(0, limit)
       .map((session) => ({
         ...session,
@@ -271,6 +281,12 @@ export class MemStorage implements IStorage {
     helper.totalSessions += 1;
     helper.rewardPoints += POINTS.helpSession;
     return session;
+  }
+
+  async reopenHelpSession(id: number) {
+    const session = await this.getHelpSession(id);
+    if (session?.status !== "active") return undefined;
+    return Object.assign(session, { helperId: null, meetingUrl: null, status: "pending" as const });
   }
 
   async getActivities(limit = 10) {

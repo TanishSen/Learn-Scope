@@ -100,6 +100,16 @@ describe.each(storages)("API with %s storage", (_name, open) => {
       expect(response.body).toMatchObject({ firstName: "Asha", college: "TIU", rewardPoints: 0 });
     });
 
+    it("creates one account when a name is sent twice at once", async () => {
+      const answers = await Promise.all([1, 2].map(() => request(app).post("/api/register").send(signUp("fay"))));
+      expect(answers.map((response) => response.status).sort()).toEqual([201, 409]);
+    });
+
+    it("keeps people signed in while they use the site", async () => {
+      const response = await people.asha.get("/api/user");
+      expect(response.headers["set-cookie"]?.[0]).toMatch(/connect\.sid=.*Expires=/);
+    });
+
     it("signs out", async () => {
       const visitor = request.agent(app);
       await visitor.post("/api/login").send({ username: "asha", password: "correct horse" }).expect(200);
@@ -153,6 +163,10 @@ describe.each(storages)("API with %s storage", (_name, open) => {
       expect(await titles({ subject: 3 })).toEqual(["What is 50% of a mole?"]);
       expect(await titles({ limit: 1, offset: 1 })).toEqual([question.title]);
       expect(await titles({ limit: "lots" })).toHaveLength(2);
+      expect(await titles({ subject: "99999999999" })).toHaveLength(2);
+      expect(await titles({ search: `quicksort${" ".repeat(300)}` })).toEqual([question.title]);
+      expect(await titles({ search: "x".repeat(300) })).toEqual([]);
+      expect(await titles({ search: "quick\0sort" })).toEqual([question.title]);
     });
 
     it("counts one view per reader, and none for the author", async () => {
@@ -177,12 +191,18 @@ describe.each(storages)("API with %s storage", (_name, open) => {
     it("lets only the author accept an answer, once", async () => {
       await people.ben.post(`/api/questions/${id}/accept`).send({ answerId }).expect(403);
       await people.asha.post(`/api/questions/${id}/accept`).send({ answerId: 999 }).expect(409);
+      await people.asha.post(`/api/questions/${id}/accept`).send({ answerId: 99999999999 }).expect(400);
       await people.asha.post(`/api/questions/${id}/accept`).send({ answerId }).expect(200);
       await people.asha.post(`/api/questions/${id}/accept`).send({ answerId }).expect(409);
       expect(await points("ben")).toBe(25);
       const page = await request(app).get(`/api/questions/${id}`);
       expect(page.body.isResolved).toBe(true);
       expect(page.body.answers[0]).toMatchObject({ id: answerId, isAccepted: true, author: { username: "ben" } });
+    });
+
+    it("drops characters the database can't store", async () => {
+      const saved = await people.asha.patch("/api/user").send({ firstName: "As\0ha", college: "TIU" }).expect(200);
+      expect(saved.body.firstName).toBe("Asha");
     });
 
     it("lists your own questions and answers", async () => {
@@ -221,6 +241,15 @@ describe.each(storages)("API with %s storage", (_name, open) => {
       await request(app).get("/api/live-help").expect(401);
     });
 
+    it("lets the person who asked look for another helper", async () => {
+      await people.ben.post(`/api/live-help/${id}/reopen`).expect(403);
+      const reopened = await people.asha.post(`/api/live-help/${id}/reopen`);
+      expect(reopened.body).toMatchObject({ status: "pending", helperId: null, meetingUrl: null });
+      await people.asha.post(`/api/live-help/${id}/reopen`).expect(409);
+      expect(await points("ben")).toBe(25);
+      await people.ben.post(`/api/live-help/${id}/offer`).send({ meetingUrl }).expect(200);
+    });
+
     it("rewards the helper once, when the person who asked closes it", async () => {
       await people.ben.post(`/api/live-help/${id}/close`).expect(403);
       expect((await people.asha.post(`/api/live-help/${id}/close`)).body.status).toBe("completed");
@@ -232,14 +261,27 @@ describe.each(storages)("API with %s storage", (_name, open) => {
       const created = await people.chen.post("/api/live-help").send({ title: "Essay feedback", subjectId: 5 });
       expect((await people.chen.post(`/api/live-help/${created.body.id}/close`)).body.status).toBe("cancelled");
     });
+
+    it("lists open requests before closed ones, your own first", async () => {
+      const request = async (name: string, title: string) =>
+        (await people[name].post("/api/live-help").send({ title, subjectId: 5 }).expect(201)).body.id;
+      const ashas = await request("asha", "Older open request");
+      const bens = await request("ben", "Newer open request");
+      const closed = await request("chen", "Essay feedback");
+      await people.chen.post(`/api/live-help/${closed}/close`).expect(200);
+      const order = async (name: string) =>
+        (await people[name].get("/api/live-help")).body.slice(0, 3).map((session: { id: number }) => session.id);
+      expect(await order("asha")).toEqual([ashas, bens, closed]);
+      expect(await order("chen")).toEqual([bens, ashas, closed]);
+    });
   });
 
   it("sums up the community", async () => {
     const stats = (await request(app).get("/api/stats")).body;
-    expect(stats).toMatchObject({ questions: 2, resolved: 1, members: 4 });
+    expect(stats).toMatchObject({ questions: 2, resolved: 1, members: 5 });
     expect(stats.topHelpers).toMatchObject([{ username: "ben", rewardPoints: 45 }]);
     const { onlineUsers, recentQuestions } = (await people.asha.get("/api/dashboard")).body;
-    expect(onlineUsers).toHaveLength(4);
+    expect(onlineUsers).toHaveLength(5);
     expect(onlineUsers[0]).not.toHaveProperty("email");
     expect(recentQuestions).toHaveLength(2);
     const [latest] = (await request(app).get("/api/activities")).body;

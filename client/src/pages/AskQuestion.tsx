@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "@/hooks/use-draft";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, refreshAll } from "@/lib/queryClient";
 import { askQuestionSchema, type AskQuestionInput, type Question } from "@shared/schema";
@@ -27,9 +28,11 @@ export default function AskQuestion() {
     resolver: zodResolver(askQuestionSchema),
     defaultValues: { title: "", description: "", subjectId: 0, isUrgent: false },
   });
+  const { clearDraft } = useDraft("question", form);
   const ask = useMutation({
     mutationFn: (input: AskQuestionInput) => apiRequest<Question>("POST", "/api/questions", input),
     onSuccess: (question) => {
+      clearDraft();
       void refreshAll();
       setLocation(`/questions/${question.id}`);
     },

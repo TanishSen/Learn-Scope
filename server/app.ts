@@ -20,7 +20,9 @@ export function createApp({ storage, sessionStore, sessionSecret, authAttempts =
   app.set("trust proxy", 1); // Render's proxy; needed for secure cookies and rate limits
   // Vite's dev server injects inline scripts, which the policy would block.
   app.use(helmet({ contentSecurityPolicy: process.env.NODE_ENV === "production" }));
-  app.use(express.json({ limit: "50kb" }));
+  // PostgreSQL can't store NUL characters, so they are dropped here.
+  const reviver = (_key: string, value: unknown) => (typeof value === "string" ? value.replaceAll("\0", "") : value);
+  app.use(express.json({ limit: "50kb", reviver }));
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "healthy", service: "LearnScope", timestamp: new Date().toISOString() });

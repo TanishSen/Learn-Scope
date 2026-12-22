@@ -1,6 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from "crypto";
 import type { Express, NextFunction, Request, Response } from "express";
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import session, { type Store } from "express-session";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
@@ -48,6 +48,7 @@ export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, 
       secret: sessionSecret,
       resave: false,
       saveUninitialized: false,
+      rolling: true, // 7 days from the last visit, not from signing in
       cookie: { httpOnly: true, sameSite: "lax", secure: "auto", maxAge: 7 * 24 * 60 * 60 * 1000 },
     }),
   );
@@ -82,10 +83,15 @@ export function setupAuth(app: Express, { storage, sessionStore, sessionSecret, 
     }
   });
 
+  // Render has Cloudflare in front of it, so there the visitor's address is in Cloudflare's header.
+  // Anywhere else that header could be made up.
+  const address = (req: Request) => (process.env.RENDER && req.get("cf-connecting-ip")) || req.ip!;
+
   const limitAttempts = () =>
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: authAttempts,
+      keyGenerator: (req) => ipKeyGenerator(address(req)),
       skipSuccessfulRequests: true,
       standardHeaders: "draft-7",
       legacyHeaders: false,

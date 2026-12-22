@@ -68,7 +68,7 @@ The tables are created on the first start. [.env.example](.env.example) lists al
 | `npm run dev` | Starts the app with live reload |
 | `npm run build` and `npm start` | Builds and runs it for production |
 | `npm test` | API tests. Set `TEST_DATABASE_URL` to include PostgreSQL; that database is wiped |
-| `npm run test:e2e` | Browser tests against the production build |
+| `npm run test:e2e` | Browser tests. Run `npm run build` and `npx playwright install chromium` first |
 | `npm run typecheck` | Checks the types |
 | `npm run db:generate` | Writes a migration after a change to `shared/schema.ts` |
 

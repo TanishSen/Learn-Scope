@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "@/hooks/use-draft";
 import { useToast } from "@/hooks/use-toast";
 import { useUser } from "@/hooks/useAuth";
 import { displayName, timeAgo } from "@/lib/format";
@@ -44,10 +45,11 @@ function RequestForm() {
     resolver: zodResolver(helpRequestSchema),
     defaultValues: { title: "", description: "", subjectId: 0, isUrgent: false },
   });
+  const { clearDraft } = useDraft("live-help", form);
   const request = useMutation({
     mutationFn: (input: HelpRequestInput) => apiRequest("POST", "/api/live-help", input),
     onSuccess: () => {
-      form.reset();
+      clearDraft();
       toast({ title: "Request posted", description: "You will see here when someone offers to help." });
       return refreshAll();
     },
@@ -150,10 +152,11 @@ function SessionCard({ session }: { session: HelpSessionWithDetails }) {
   const user = useUser();
   const { toast } = useToast();
   const [offering, setOffering] = useState(false);
-  const close = useMutation({
-    mutationFn: () => apiRequest("POST", `/api/live-help/${session.id}/close`),
+  const change = useMutation({
+    mutationFn: (action: "close" | "reopen") => apiRequest("POST", `/api/live-help/${session.id}/${action}`),
     onSettled: refreshAll,
-    onError: (error) => toast({ title: "Could not close it", description: error.message, variant: "destructive" }),
+    onError: (error) =>
+      toast({ title: "Could not change the request", description: error.message, variant: "destructive" }),
   });
   const mine = session.requesterId === user.id;
   const open = session.status === "pending" || session.status === "active";
@@ -190,8 +193,13 @@ function SessionCard({ session }: { session: HelpSessionWithDetails }) {
             </Button>
           )}
           {mine && open && (
-            <Button size="sm" variant="outline" disabled={close.isPending} onClick={() => close.mutate()}>
+            <Button size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate("close")}>
               {session.status === "active" ? "Mark as done" : "Cancel request"}
+            </Button>
+          )}
+          {mine && session.status === "active" && (
+            <Button size="sm" variant="ghost" disabled={change.isPending} onClick={() => change.mutate("reopen")}>
+              Find another helper
             </Button>
           )}
         </div>

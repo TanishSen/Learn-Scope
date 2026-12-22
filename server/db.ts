@@ -187,7 +187,13 @@ export class DbStorage implements IStorage {
     });
   }
 
-  async getHelpSessions(limit = 20) {
+  async getHelpSessions(userId: number, limit = 20) {
+    const { status, requesterId, helperId } = liveHelpSessions;
+    const rank = sql`case
+      when ${status} not in ('pending', 'active') then 2
+      when ${userId} in (${requesterId}, ${helperId}) then 0
+      else 1
+    end`;
     const helpers = alias(users, "helpers");
     const rows = await this.db
       .select({
@@ -205,7 +211,7 @@ export class DbStorage implements IStorage {
       .innerJoin(users, eq(users.id, liveHelpSessions.requesterId))
       .innerJoin(subjects, eq(subjects.id, liveHelpSessions.subjectId))
       .leftJoin(helpers, eq(helpers.id, liveHelpSessions.helperId))
-      .orderBy(desc(liveHelpSessions.id))
+      .orderBy(rank, desc(liveHelpSessions.id))
       .limit(limit);
     return rows.map(({ session, ...details }) => ({ ...session, ...details }));
   }
@@ -248,6 +254,15 @@ export class DbStorage implements IStorage {
       }
       return closed;
     });
+  }
+
+  async reopenHelpSession(id: number) {
+    const [session] = await this.db
+      .update(liveHelpSessions)
+      .set({ helperId: null, meetingUrl: null, status: "pending" })
+      .where(and(eq(liveHelpSessions.id, id), eq(liveHelpSessions.status, "active")))
+      .returning();
+    return session;
   }
 
   async getActivities(limit = 10) {

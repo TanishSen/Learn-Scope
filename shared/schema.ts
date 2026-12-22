@@ -140,6 +140,7 @@ export interface CommunityStats {
 export const POINTS = { answer: 10, acceptedAnswer: 15, helpSession: 20 } as const;
 
 // What the browser may send. Everything else (ids, counters, status) is set by the server.
+export const MAX_ID = 2_147_483_647; // what an integer column holds
 const subjectId = z.number().int().positive("Please select a subject");
 
 export const askQuestionSchema = z.object({
@@ -153,7 +154,7 @@ export const askQuestionSchema = z.object({
   isUrgent: z.boolean().default(false),
 });
 
-export const acceptSchema = z.object({ answerId: z.number().int().positive() });
+export const acceptSchema = z.object({ answerId: z.number().int().positive().max(MAX_ID) });
 
 export const answerSchema = z.object({
   content: z.string().trim().min(10, "Answer must be at least 10 characters").max(10_000, "Answer is too long"),

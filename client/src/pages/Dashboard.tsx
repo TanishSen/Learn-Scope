@@ -27,7 +27,7 @@ export default function Dashboard() {
   const { data, error, refetch } = useQuery<DashboardData>({ queryKey: ["/api/dashboard"] });
   const { data: subjects = [] } = useQuery<Subject[]>({ queryKey: ["/api/subjects"], staleTime: Infinity });
 
-  if (error) return <LoadError message={error.message} onRetry={refetch} />;
+  if (error && !data) return <LoadError message={error.message} onRetry={refetch} />;
   if (!data) return <Loading />;
 
   const others = data.onlineUsers.filter((person) => person.id !== user.id);

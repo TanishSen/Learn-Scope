@@ -10,11 +10,12 @@ async function join(browser: Browser, firstName: string): Promise<Page> {
   await page.goto("/");
   await page.getByRole("link", { name: "Get started" }).click();
   await page.getByRole("tab", { name: "Sign up" }).click();
-  await page.getByLabel("First name").fill(firstName);
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Email").fill(`${username}@example.com`);
-  await page.getByLabel("Password", { exact: true }).fill("correct horse");
-  await page.getByLabel("Repeat the password").fill("correct horse");
+  const form = page.getByRole("tabpanel");
+  await form.getByLabel("First name").fill(firstName);
+  await form.getByLabel("Username").fill(username);
+  await form.getByLabel("Email").fill(`${username}@example.com`);
+  await form.getByLabel("Password", { exact: true }).fill("correct horse");
+  await form.getByLabel("Repeat the password").fill("correct horse");
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: `Hello ${firstName}` })).toBeVisible();
   return page;
@@ -81,6 +82,36 @@ test("a live help request is taken and finished", async ({ browser }) => {
   );
   await mine.getByRole("button", { name: "Mark as done" }).click();
   await expect(mine).toContainText("Done");
+});
+
+test("what you typed survives a reload and an expired sign-in", async ({ browser }) => {
+  const page = await join(browser, "Finn");
+  const username = (await (await page.request.get("/api/user")).json()).username;
+  await page.goto("/ask-question");
+  await page.getByLabel("Title").fill("Why is the sky blue at noon?");
+  await page.reload();
+  await expect(page.getByLabel("Title")).toHaveValue("Why is the sky blue at noon?");
+
+  await page.context().clearCookies();
+  await page.reload();
+  const form = page.getByRole("tabpanel");
+  await form.getByLabel("Username").fill(username);
+  await page.getByRole("tab", { name: "Sign up" }).click();
+  await page.getByRole("tab", { name: "Sign in" }).click();
+  await expect(form.getByLabel("Username")).toHaveValue(username);
+  await form.getByLabel("Password").fill("correct horse");
+  await form.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Title")).toHaveValue("Why is the sky blue at noon?");
+});
+
+test("a server that can't be reached doesn't look like being signed out", async ({ browser }) => {
+  const page = await join(browser, "Gita");
+  await page.route("**/api/user", (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+  await page.goto("/profile");
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await page.unroute("**/api/user");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Gita" })).toBeVisible();
 });
 
 test("signing out hides the pages again", async ({ browser }) => {

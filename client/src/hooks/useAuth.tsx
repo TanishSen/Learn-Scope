@@ -7,6 +7,9 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 interface Auth {
   user: Profile | null;
   isLoading: boolean;
+  /** Set when it is unknown whether anyone is signed in. */
+  error: Error | null;
+  retry: () => void;
   loginMutation: UseMutationResult<Profile, Error, LoginInput>;
   registerMutation: UseMutationResult<Profile, Error, RegisterInput>;
   logoutMutation: UseMutationResult<unknown, Error, void>;
@@ -14,13 +17,20 @@ interface Auth {
 
 const AuthContext = createContext<Auth | null>(null);
 
+/** Nothing the previous account loaded may show up for the next one. */
+function switchTo(profile: Profile | null) {
+  queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "/api/user" });
+  queryClient.setQueryData(["/api/user"], profile);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
 
-  const { data: user = null, isLoading } = useQuery<Profile | null>({ queryKey: ["/api/user"] });
+  const { data, isLoading, error, refetch } = useQuery<Profile | null>({ queryKey: ["/api/user"] });
+  const user = data ?? null;
 
   const signedIn = (title: string) => (profile: Profile) => {
-    queryClient.setQueryData(["/api/user"], profile);
+    switchTo(profile);
     toast({ title });
   };
   const failed = (title: string) => (error: Error) =>
@@ -41,14 +51,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/logout"),
     onSuccess: () => {
-      queryClient.clear(); // nothing of this account stays behind for the next one
-      queryClient.setQueryData(["/api/user"], null);
+      sessionStorage.clear(); // drafts
+      switchTo(null);
     },
     onError: failed("Could not sign you out"),
   });
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, loginMutation, registerMutation, logoutMutation }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isLoading,
+        error: data === undefined ? error : null,
+        retry: refetch,
+        loginMutation,
+        registerMutation,
+        logoutMutation,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

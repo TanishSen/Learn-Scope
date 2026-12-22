@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Redirect, Route, Switch } from "wouter";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import Layout from "@/components/Layout";
+import LoadError from "@/components/LoadError";
 import Loading from "@/components/Loading";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
@@ -17,8 +18,9 @@ import Profile from "@/pages/Profile";
 import QuestionPage from "@/pages/QuestionPage";
 
 function Router() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, error, retry } = useAuth();
   if (isLoading) return <Loading className="min-h-screen" />;
+  if (error) return <LoadError message={error.message} onRetry={retry} />;
 
   if (!user) {
     return (
