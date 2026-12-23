@@ -42,7 +42,8 @@ function EditForm({ user, onDone }: { user: ProfileType; onDone: () => void }) {
   const save = useMutation({
     mutationFn: (input: ProfileInput) => apiRequest<ProfileType>("PATCH", "/api/user", input),
     onSuccess: (profile) => {
-      queryClient.setQueryData(["/api/user"], profile);
+      // Unless this person has signed out in the meantime.
+      queryClient.setQueryData<ProfileType | null>(["/api/user"], (now) => (now?.id === profile.id ? profile : now));
       void refreshAll();
       onDone();
     },

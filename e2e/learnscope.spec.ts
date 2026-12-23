@@ -171,6 +171,41 @@ test("signing out of a page other than the first one goes back to the start", as
   await expect(page).toHaveURL("/");
 });
 
+test("a profile that is saved too late doesn't sign you back in", async ({ browser }) => {
+  const page = await join(browser, "Noor");
+  await mainNav(page).getByRole("link", { name: "Profile" }).click();
+  await page.getByRole("button", { name: "Edit profile" }).click();
+  let arrive = () => {};
+  let signedOut = false;
+  const slow = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route("**/api/user", async (route) => {
+    if (route.request().method() !== "PATCH") {
+      if (!signedOut) await route.continue();
+      return; // No answer after signing out, or it would hide the mistake again.
+    }
+    const response = await route.fetch();
+    await slow;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Get started" })).toBeVisible();
+  signedOut = true;
+  arrive();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("link", { name: "Get started" })).toBeVisible();
+});
+
+test("coming back to a tab shows who is signed in now", async ({ browser }) => {
+  const page = await join(browser, "Omar");
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await signUp(other, "Priya");
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { name: "Hello Priya" })).toBeVisible();
+});
+
 test("switching accounts in one tab leaves nothing behind in the other", async ({ browser }) => {
   const title = `Hana's question ${Date.now()}`;
   const page = await join(browser, "Hana");
