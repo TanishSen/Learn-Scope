@@ -4,7 +4,7 @@ export default function LoadError({ message, onRetry }: { message: string; onRet
   return (
     <div role="alert" className="py-12 text-center">
       <p className="text-gray-600">{message}</p>
-      <Button variant="outline" className="mt-4" onClick={onRetry}>
+      <Button type="button" variant="outline" className="mt-4" onClick={onRetry}>
         Try again
       </Button>
     </div>

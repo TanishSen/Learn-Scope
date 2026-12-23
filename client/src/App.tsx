@@ -32,8 +32,9 @@ function Router() {
     );
   }
 
+  // Another account starts with fresh pages, without what the previous one was typing.
   return (
-    <Layout>
+    <Layout key={user.id}>
       <Switch>
         <Route path="/" component={Dashboard} />
         <Route path="/auth">

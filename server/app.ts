@@ -10,7 +10,7 @@ export interface AppOptions {
   storage: IStorage;
   sessionStore: Store;
   sessionSecret: string;
-  /** How many failed sign-ins (or sign-ups) one address may make in 15 minutes. */
+  /** How many failed sign-ins, and how many sign-ups, one address may make in 15 minutes. */
   authAttempts?: number;
 }
 

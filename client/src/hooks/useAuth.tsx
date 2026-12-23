@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, type UseMutationResult } from "@tanstack/react-query";
 import type { LoginInput, Profile, RegisterInput } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
@@ -18,7 +18,9 @@ interface Auth {
 const AuthContext = createContext<Auth | null>(null);
 
 /** Nothing the previous account loaded may show up for the next one. */
-function switchTo(profile: Profile | null) {
+async function switchTo(profile: Profile | null) {
+  // A reply that is still on its way is about the previous account.
+  await queryClient.cancelQueries({ queryKey: ["/api/user"] });
   queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "/api/user" });
   queryClient.setQueryData(["/api/user"], profile);
 }
@@ -26,11 +28,20 @@ function switchTo(profile: Profile | null) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
 
-  const { data, isLoading, error, refetch } = useQuery<Profile | null>({ queryKey: ["/api/user"] });
+  const { data, isPending, error, refetch } = useQuery<Profile | null>({
+    queryKey: ["/api/user"],
+    refetchOnWindowFocus: "always", // another tab may just have switched accounts
+  });
   const user = data ?? null;
 
-  const signedIn = (title: string) => (profile: Profile) => {
-    switchTo(profile);
+  // What a tab loads while another one switches accounts can be the next person's, under this person's id.
+  const id = user?.id;
+  useEffect(() => {
+    if (id !== undefined) return () => queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[1] === id });
+  }, [id]);
+
+  const signedIn = (title: string) => async (profile: Profile) => {
+    await switchTo(profile);
     toast({ title });
   };
   const failed = (title: string) => (error: Error) =>
@@ -52,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     mutationFn: () => apiRequest("POST", "/api/logout"),
     onSuccess: () => {
       sessionStorage.clear(); // drafts
-      switchTo(null);
+      return switchTo(null);
     },
     onError: failed("Could not sign you out"),
   });
@@ -61,7 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
-        isLoading,
+        isLoading: isPending, // also while the connection is lost, when react-query's isLoading is false
         error: data === undefined ? error : null,
         retry: refetch,
         loginMutation,

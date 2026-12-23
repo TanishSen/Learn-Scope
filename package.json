@@ -10,7 +10,7 @@
     "url": "git+https://github.com/TanishSen/Learn-Scope.git"
   },
   "engines": {
-    "node": "^20.19 || ^22.12 || ^24"
+    "node": "^22.12 || ^24"
   },
   "scripts": {
     "dev": "NODE_ENV=development tsx server/index.ts",

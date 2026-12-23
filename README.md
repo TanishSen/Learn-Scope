@@ -42,11 +42,11 @@ Some decisions worth knowing about:
 - **One set of rules.** The Zod schemas in `shared/schema.ts` check forms in the browser and requests on the server.
 - **Two storages, one test suite.** Without `DATABASE_URL` the app runs in memory, so it starts with no setup. The API tests run against both.
 - **Races are settled by the database.** Two people offering help at once, or a double click on "This solved it", can't both succeed or give points twice.
-- **Accounts.** Passwords are hashed with scrypt, sessions live in PostgreSQL behind an HTTP-only cookie, sign-in attempts are limited, and responses about other people never include their email.
+- **Accounts.** Passwords are hashed with scrypt, sessions live in PostgreSQL behind an HTTP-only cookie, sign-ups and failed sign-ins are limited, and responses about other people never include their email.
 
 ## Run it
 
-You need Node.js 22 or 24 (20.19 also works).
+You need Node.js 24 or 22 (22.12 or newer).
 
 ```bash
 git clone https://github.com/TanishSen/Learn-Scope.git
@@ -68,7 +68,7 @@ The tables are created on the first start. [.env.example](.env.example) lists al
 | `npm run dev` | Starts the app with live reload |
 | `npm run build` and `npm start` | Builds and runs it for production |
 | `npm test` | API tests. Set `TEST_DATABASE_URL` to include PostgreSQL; that database is wiped |
-| `npm run test:e2e` | Browser tests. Run `npm run build` and `npx playwright install chromium` first |
+| `npm run test:e2e` | Browser tests, in memory unless `TEST_DATABASE_URL` is set. Run `npm run build` and `npx playwright install chromium` first |
 | `npm run typecheck` | Checks the types |
 | `npm run db:generate` | Writes a migration after a change to `shared/schema.ts` |
 

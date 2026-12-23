@@ -1,6 +1,6 @@
 import { QueryClient, type QueryFunction } from "@tanstack/react-query";
 
-async function request(url: string, init?: RequestInit) {
+export async function request(url: string, init?: RequestInit) {
   const response = await fetch(url, { credentials: "same-origin", ...init });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(body?.message ?? "Something went wrong. Please try again.");
@@ -15,7 +15,10 @@ export function apiRequest<T>(method: "POST" | "PATCH", url: string, data?: unkn
   });
 }
 
-/** Queries use the address they load as their key. */
+/**
+ * Queries use the address they load as their key. For something only one person may see,
+ * the key goes on with their id, so that the next account can't be shown it.
+ */
 const queryFn: QueryFunction = ({ queryKey, signal }) => request(queryKey[0] as string, { signal });
 
 export const queryClient = new QueryClient({

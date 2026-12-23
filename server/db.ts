@@ -58,6 +58,7 @@ export class DbStorage implements IStorage {
   }
 
   async updateUser(id: number, updates: Partial<NewUser>) {
+    if (Object.keys(updates).length === 0) return this.getUser(id); // SQL has no empty update
     return (await this.db.update(users).set(updates).where(eq(users.id, id)).returning())[0];
   }
 
@@ -187,7 +188,7 @@ export class DbStorage implements IStorage {
     });
   }
 
-  async getHelpSessions(userId: number, limit = 20) {
+  async getHelpSessions(userId: number, limit = 20, offset = 0) {
     const { status, requesterId, helperId } = liveHelpSessions;
     const rank = sql`case
       when ${status} not in ('pending', 'active') then 2
@@ -212,7 +213,8 @@ export class DbStorage implements IStorage {
       .innerJoin(subjects, eq(subjects.id, liveHelpSessions.subjectId))
       .leftJoin(helpers, eq(helpers.id, liveHelpSessions.helperId))
       .orderBy(rank, desc(liveHelpSessions.id))
-      .limit(limit);
+      .limit(limit)
+      .offset(offset);
     return rows.map(({ session, ...details }) => ({ ...session, ...details }));
   }
 

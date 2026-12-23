@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import LoadError from "@/components/LoadError";
-import Loading from "@/components/Loading";
+import PagedList from "@/components/PagedList";
 import SubjectSelect from "@/components/SubjectSelect";
 import UrgentSwitch from "@/components/UrgentSwitch";
 import { Badge } from "@/components/ui/badge";
@@ -163,7 +162,7 @@ function SessionCard({ session }: { session: HelpSessionWithDetails }) {
   const { label, style } = statuses[session.status];
 
   return (
-    <li className="rounded-lg border bg-white p-4">
+    <div className="rounded-lg border bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline">{session.subject.name}</Badge>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{label}</span>
@@ -204,16 +203,11 @@ function SessionCard({ session }: { session: HelpSessionWithDetails }) {
           )}
         </div>
       )}
-    </li>
+    </div>
   );
 }
 
 export default function LiveHelp() {
-  const { data, error, refetch } = useQuery<HelpSessionWithDetails[]>({
-    queryKey: ["/api/live-help"],
-    refetchInterval: 10_000, // so an offer shows up without reloading
-  });
-
   return (
     <>
       <h1 className="text-3xl font-bold text-gray-900">Live help</h1>
@@ -222,16 +216,13 @@ export default function LiveHelp() {
       <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-5">
         <section className="lg:col-span-3" aria-label="Requests">
           <h2 className="mb-4 text-lg font-semibold text-gray-900">Requests</h2>
-          {!data && !error && <Loading />}
-          {!data && error && <LoadError message={error.message} onRetry={refetch} />}
-          {data?.length === 0 && (
-            <p className="rounded-lg border bg-white py-12 text-center text-gray-600">Nobody needs help right now.</p>
-          )}
-          <ul className="space-y-4">
-            {data?.map((session) => (
-              <SessionCard key={session.id} session={session} />
-            ))}
-          </ul>
+          <PagedList<HelpSessionWithDetails>
+            url="/api/live-help"
+            refetchInterval={10_000} // so an offer shows up without reloading
+            empty="Nobody needs help right now."
+          >
+            {(session) => <SessionCard session={session} />}
+          </PagedList>
         </section>
 
         <div className="space-y-6 lg:col-span-2">
